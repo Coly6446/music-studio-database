@@ -23,26 +23,8 @@ DB_PATH = HERE / "studio.db"
 DATA_END = date(2026, 11, 14)      # halfway through Term 4 2026 (end of week 5)
 
 # ====================================================================== setup
-LOCATIONS = [
-    # id,    name,                     $/hr, free misses/term, notice hours
-    ("PLC",  "Pymble Ladies' College", 105,  2,    2),
-    ("WR",   "West Ryde",              52,   2,    2),
-    ("HOME", "Home studio",            100,  None, 0),
-]
-TERMS = [
-    (2025, 1, "2025-02-06", "2025-04-11"), (2025, 2, "2025-04-30", "2025-07-04"),
-    (2025, 3, "2025-07-22", "2025-09-26"), (2025, 4, "2025-10-14", "2025-12-19"),
-    (2026, 1, "2026-02-02", "2026-04-02"), (2026, 2, "2026-04-22", "2026-07-03"),
-    (2026, 3, "2026-07-21", "2026-09-25"), (2026, 4, "2026-10-13", "2026-12-17"),
-]
-DAYS_OFF = [
-    ("2025-06-09", "public_holiday"),          # King's Birthday
-    ("2026-06-08", "public_holiday"),
-    ("2025-05-20", "teacher_sick"),
-    ("2025-08-14", "teacher_sick"), ("2025-08-15", "teacher_sick"),
-    ("2026-03-11", "teacher_sick"),
-    ("2026-06-22", "teacher_sick"),
-]
+from reference_data import LOCATIONS, TERMS, DAYS_OFF, GRADES
+
 # Weekly teaching windows: weekday (0 = Mon), start, end
 WINDOWS = {
     "PLC":  [(0, "08:00", "15:30"), (1, "08:00", "15:30"), (2, "08:00", "15:30")],
@@ -65,7 +47,6 @@ Lee Shah Kumar Gupta Silva O'Brien Murray Fraser Stewart Reid Clarke Hughes Benn
 PARENTS = """Sarah Michelle Jennifer Rachel Lisa Emma Jessica Amanda Nicole Helen Angela
 Wei Yan Priya Sunita Yuki Min-Ji David Michael Andrew Peter Mark Paul Richard John
 Stephen Chris Tony Raj Vikram Kenji George Nick""".split()
-GRADES = ["Beginner", "AMEB Preliminary"] + [f"AMEB Grade {n}" for n in range(1, 9)]
 
 # Reasons for a missed lesson: (note, chance the student gave 2+ hours notice)
 REASONS = {

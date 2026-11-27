@@ -1,0 +1,136 @@
+"""
+Tests for studio_db.py (the app's data layer).
+
+Run from the project folder:  python3 -m unittest discover tests -v
+Each test uses a fresh database in memory, so studio.db is never touched.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import reference_data
+import studio_db as db
+
+
+def new_db():
+    con = db.connect(":memory:")
+    db.create_schema(con)
+    reference_data.load_into(con)
+    return con
+
+
+def enrol(con, first="Test", last="Student", loc="PLC", start="2026-02-02"):
+    return db.add_student(con, first, last, "2012-05-01", "AMEB Grade 2", loc,
+                          "Bank transfer", "Termly", start)
+
+
+class StudentTests(unittest.TestCase):
+    def setUp(self):
+        self.con = new_db()
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_add_student_uses_location_rate(self):
+        sid = enrol(self.con, loc="WR")
+        self.assertEqual(sid, "S001")
+        self.assertEqual(db.get_student(self.con, sid)["rate_per_hour"], 52)
+
+    def test_ids_count_up(self):
+        enrol(self.con)
+        self.assertEqual(enrol(self.con, first="Second"), "S002")
+
+    def test_update_student(self):
+        sid = enrol(self.con)
+        db.update_student(self.con, sid, cello_grade="AMEB Grade 3", payment_type="Cash")
+        s = db.get_student(self.con, sid)
+        self.assertEqual((s["cello_grade"], s["payment_type"]), ("AMEB Grade 3", "Cash"))
+
+    def test_update_rejects_unknown_column(self):
+        sid = enrol(self.con)
+        with self.assertRaises(ValueError):
+            db.update_student(self.con, sid, end_date="2026-01-01")   # must use end_enrolment
+
+    def test_database_rejects_card_payment(self):
+        with self.assertRaises(Exception):
+            db.add_student(self.con, "A", "B", "2012-01-01", "Beginner", "PLC", "Card",
+                           "Termly", "2026-02-02")
+
+    def test_age(self):
+        self.assertEqual(db.age_on("2012-05-01", "2026-04-30"), 13)
+        self.assertEqual(db.age_on("2012-05-01", "2026-05-01"), 14)
+
+    def test_parse_date(self):
+        self.assertEqual(str(db.parse_date(" 2026-02-02 ")), "2026-02-02")
+        for bad in ("2026-02-30", "2/2/2026", ""):
+            with self.assertRaises(ValueError):
+                db.parse_date(bad)
+
+    def test_list_students_hides_leavers(self):
+        a, b = enrol(self.con), enrol(self.con, first="Leaver")
+        db.end_enrolment(self.con, b, "2026-04-02")
+        ids = [s["student_id"] for s in db.list_students(self.con, include_left=False)]
+        self.assertEqual(ids, [a])
+
+
+class TimetableTests(unittest.TestCase):
+    def setUp(self):
+        self.con = new_db()
+        self.a = enrol(self.con, first="Amy")
+        self.b = enrol(self.con, first="Ben")
+        db.add_slot(self.con, self.a, 0, "09:00", 45, "2026-02-02")   # Mon 9:00-9:45
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_overlap_is_a_clash(self):
+        clash = db.find_clash(self.con, 0, "09:30", 30, "2026-02-02")
+        self.assertEqual(clash["student_name"], "Amy Student")
+
+    def test_back_to_back_is_fine(self):
+        self.assertIsNone(db.find_clash(self.con, 0, "09:45", 30, "2026-02-02"))
+        self.assertIsNone(db.find_clash(self.con, 0, "08:30", 30, "2026-02-02"))
+
+    def test_other_day_is_fine(self):
+        self.assertIsNone(db.find_clash(self.con, 1, "09:00", 45, "2026-02-02"))
+
+    def test_slot_freed_after_student_leaves(self):
+        db.end_enrolment(self.con, self.a, "2026-04-02")
+        self.assertIsNone(db.find_clash(self.con, 0, "09:00", 45, "2026-04-20"))
+        self.assertIsNotNone(db.find_clash(self.con, 0, "09:00", 45, "2026-03-01"))
+
+    def test_moving_yourself_is_not_a_clash(self):
+        self.assertIsNone(db.find_clash(self.con, 0, "09:15", 45, "2026-02-02",
+                                        ignore_student=self.a))
+
+    def test_change_slot_keeps_history(self):
+        db.change_slot(self.con, self.a, 2, "10:00", 60, "2026-04-22")
+        self.assertEqual(db.current_slot(self.con, self.a, "2026-03-02")["weekday"], 0)
+        new = db.current_slot(self.con, self.a, "2026-04-22")
+        self.assertEqual((new["weekday"], new["start_time"], new["minutes"]), (2, "10:00", 60))
+        old = db.current_slot(self.con, self.a, "2026-04-21")
+        self.assertEqual(old["valid_to"], "2026-04-21")
+
+    def test_change_slot_before_it_starts_corrects_it(self):
+        db.add_slot(self.con, self.b, 3, "16:00", 30, "2026-07-21")
+        db.change_slot(self.con, self.b, 4, "17:00", 30, "2026-07-21")
+        rows = self.con.execute("SELECT * FROM timetable WHERE student_id = ?", (self.b,)).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["weekday"], 4)
+
+    def test_timetable_on_date(self):
+        db.add_slot(self.con, self.b, 0, "08:00", 30, "2026-02-02")
+        names = [r["student_name"] for r in db.timetable_on(self.con, "2026-02-09")]
+        self.assertEqual(names, ["Ben Student", "Amy Student"])        # sorted by time
+        self.assertEqual(db.timetable_on(self.con, "2026-01-01"), [])  # before slots start
+
+    def test_slots_on_a_day(self):
+        self.assertEqual(len(db.slots_on(self.con, "2026-02-09")), 1)   # a Monday
+        self.assertEqual(len(db.slots_on(self.con, "2026-02-10")), 0)   # a Tuesday
+
+
+if __name__ == "__main__":
+    unittest.main()

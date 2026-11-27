@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+backups/
+# When you start using the app for real, also ignore the real database:
+# studio.db

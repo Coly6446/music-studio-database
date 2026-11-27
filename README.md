@@ -1,4 +1,4 @@
-# Music Studio Database – version 2 
+# Music Studio Database – version 2 (app-ready)
 
 Data model and two years of fake data for a cello teaching studio, structured the way a desktop app would record it: the teacher opens the app on each teaching day, sees that day's students from the weekly timetable, and ticks attended or absent, whether 2+ hours' notice was given, whether payment is outstanding, and adds a note for missed lessons.
 
@@ -6,19 +6,36 @@ Data model and two years of fake data for a cello teaching studio, structured th
 
 ## Files
 
+| File | What it is |
+|---|---|
 | `schema.sql` | Tables, constraints, indexes and the views that apply the billing rules |
 | `studio_db.py` | The app's data layer: every read and write the app needs, as Python functions |
 | `generate_fake_data.py` | Simulates two years of using the app, through `studio_db.py` |
 | `export_data.py` | Exports CSVs: a flat lesson file, invoices, payments, and a Power BI star schema |
 | `reports.sql` | Ten example reports |
+| `app.py` | The desktop app (Tkinter): Students and Timetable screens |
+| `reference_data.py` | Fixed settings: locations, terms, days off, drop-down choices |
+| `tests/` | Automated tests for the data layer |
 | `studio.db` | The SQLite database (the app's single data file) |
 
 ## Run it
 
+```bash
 python3 generate_fake_data.py      # builds studio.db
-python3 export_data.py             # writes data.csv and powerbi.csv
+python3 export_data.py             # writes data/*.csv and powerbi/*.csv
 sqlite3 studio.db < reports.sql    # runs the reports
+```
 
+## Desktop app (version 1)
+
+```bash
+python3 app.py                     # Ubuntu may first need: sudo apt install python3-tk
+python3 -m unittest discover tests # run the tests
+```
+
+- **Students tab:** search, add, edit, set lesson time, end enrolment.
+- **Timetable tab:** the weekly timetable as at any date, filtered by location. Add or change lesson times. Clashes are blocked, and the day's existing bookings are shown so free gaps are easy to spot.
+- **Backups:** each day the app is opened, it copies `studio.db` into `backups/`.
 
 ## Data model
 

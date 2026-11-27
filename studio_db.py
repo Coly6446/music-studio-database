@@ -68,6 +68,48 @@ def add_student(con, first_name, last_name, date_of_birth, cello_grade, location
     return sid
 
 
+EDITABLE_FIELDS = {"first_name", "last_name", "date_of_birth", "cello_grade", "location_id",
+                   "rate_per_hour", "payment_type", "payment_schedule", "start_date",
+                   "contact_name", "contact_email", "contact_phone", "notes"}
+
+
+def update_student(con, student_id, **fields):
+    """Change a student's details. Only known columns can be changed."""
+    bad = set(fields) - EDITABLE_FIELDS
+    if bad:
+        raise ValueError(f"Can't edit: {', '.join(sorted(bad))}")
+    if not fields:
+        return
+    sets = ", ".join(f"{k} = ?" for k in fields)          # column names come from the whitelist
+    con.execute(f"UPDATE students SET {sets} WHERE student_id = ?",
+                [iso(v) for v in fields.values()] + [student_id])
+
+
+def get_student(con, student_id):
+    return con.execute("SELECT * FROM students WHERE student_id = ?", (student_id,)).fetchone()
+
+
+def list_students(con, include_left=True):
+    """All students with their location name, for the Students screen."""
+    sql = """SELECT s.*, l.name AS location_name FROM students s
+             JOIN locations l ON l.location_id = s.location_id"""
+    if not include_left:
+        sql += " WHERE s.end_date IS NULL"
+    return con.execute(sql + " ORDER BY s.last_name, s.first_name").fetchall()
+
+
+def list_locations(con):
+    return con.execute("SELECT * FROM locations ORDER BY name").fetchall()
+
+
+def parse_date(text, field="Date"):
+    """Check a YYYY-MM-DD date typed into the app; raise ValueError if it's wrong."""
+    try:
+        return date.fromisoformat(text.strip())
+    except (ValueError, AttributeError):
+        raise ValueError(f"{field} must be a real date in the form YYYY-MM-DD, e.g. 2026-02-02")
+
+
 def end_enrolment(con, student_id, end_date, note=None):
     """Student stops lessons: close their enrolment and timetable slot."""
     con.execute("UPDATE students SET end_date = ?, notes = COALESCE(?, notes) WHERE student_id = ?",
@@ -77,23 +119,33 @@ def end_enrolment(con, student_id, end_date, note=None):
 
 
 # ---------------------------------------------------------------- timetable
-def slot_is_free(con, location_id, weekday, start_time, minutes, valid_from, valid_to=None,
-                 ignore_student=None):
-    """True if no other student's slot overlaps this time on any shared date."""
+def find_clash(con, weekday, start_time, minutes, valid_from, valid_to=None, ignore_student=None):
+    """Return the first slot (with the student's name) that overlaps this time on
+    any shared date, or None if the time is free."""
     start = _mins(start_time)
     end = start + minutes
     rows = con.execute("""
-        SELECT t.* FROM timetable t
+        SELECT t.*, s.first_name || ' ' || s.last_name AS student_name
+        FROM timetable t JOIN students s ON s.student_id = t.student_id
         WHERE t.weekday = ?
           AND (t.valid_to IS NULL OR t.valid_to >= ?)
           AND (? IS NULL OR t.valid_from <= ?)
-          AND (? IS NULL OR t.student_id <> ?)""",
+          AND (? IS NULL OR t.student_id <> ?)
+        ORDER BY t.start_time""",
         (weekday, iso(valid_from), iso(valid_to), iso(valid_to), ignore_student, ignore_student))
     for r in rows:
         s = _mins(r["start_time"])
         if start < s + r["minutes"] and s < end:
-            return False
-    return True
+            return r
+    return None
+
+
+def slot_is_free(con, location_id, weekday, start_time, minutes, valid_from, valid_to=None,
+                 ignore_student=None):
+    """True if no other student's slot overlaps this time on any shared date.
+    (The teacher can only be in one place, so all locations are checked.)"""
+    return find_clash(con, weekday, start_time, minutes, valid_from, valid_to,
+                      ignore_student) is None
 
 
 def add_slot(con, student_id, weekday, start_time, minutes, valid_from):
@@ -103,11 +155,47 @@ def add_slot(con, student_id, weekday, start_time, minutes, valid_from):
 
 
 def change_slot(con, student_id, weekday, start_time, minutes, from_date):
-    """Move a student to a new day/time/length from a date onwards."""
-    last_day = date.fromisoformat(iso(from_date)) - timedelta(days=1)
+    """Move a student to a new day/time/length from a date onwards.
+    The old slot is kept for history, ending the day before."""
+    from_date = iso(from_date)
+    cur = current_slot(con, student_id)
+    if cur and cur["valid_from"] >= from_date:
+        used = con.execute("SELECT COUNT(*) FROM lessons WHERE slot_id = ?",
+                           (cur["slot_id"],)).fetchone()[0]
+        if not used:
+            # The slot hasn't started yet: just correct it.
+            con.execute("UPDATE timetable SET weekday = ?, start_time = ?, minutes = ?, "
+                        "valid_from = ? WHERE slot_id = ?",
+                        (weekday, start_time, minutes, from_date, cur["slot_id"]))
+            return cur["slot_id"]
+        raise ValueError("Lessons have already been recorded on or after that date for this slot.")
+    last_day = date.fromisoformat(from_date) - timedelta(days=1)
     con.execute("UPDATE timetable SET valid_to = ? WHERE student_id = ? AND valid_to IS NULL",
                 (last_day.isoformat(), student_id))
     return add_slot(con, student_id, weekday, start_time, minutes, from_date)
+
+
+def current_slot(con, student_id, on_date=None):
+    """The student's slot on a date (default: their latest open slot)."""
+    if on_date is None:
+        return con.execute("SELECT * FROM timetable WHERE student_id = ? AND valid_to IS NULL "
+                           "ORDER BY valid_from DESC LIMIT 1", (student_id,)).fetchone()
+    d = iso(on_date)
+    return con.execute("SELECT * FROM timetable WHERE student_id = ? AND valid_from <= ? "
+                       "AND (valid_to IS NULL OR valid_to >= ?) LIMIT 1",
+                       (student_id, d, d)).fetchone()
+
+
+def timetable_on(con, on_date):
+    """The whole weekly timetable as it stands on a date, Monday to Sunday."""
+    d = iso(on_date)
+    return con.execute("""
+        SELECT t.*, s.first_name || ' ' || s.last_name AS student_name, s.location_id
+        FROM timetable t
+        JOIN students s ON s.student_id = t.student_id
+        WHERE t.valid_from <= ? AND (t.valid_to IS NULL OR t.valid_to >= ?)
+          AND (s.end_date IS NULL OR s.end_date >= ?)
+        ORDER BY t.weekday, t.start_time""", (d, d, d)).fetchall()
 
 
 def slots_on(con, d):
