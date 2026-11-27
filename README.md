@@ -13,7 +13,7 @@ Data model and two years of fake data for a cello teaching studio, structured th
 | `generate_fake_data.py` | Simulates two years of using the app, through `studio_db.py` |
 | `export_data.py` | Exports CSVs: a flat lesson file, invoices, payments, and a Power BI star schema |
 | `reports.sql` | Ten example reports |
-| `app.py` | The desktop app (Tkinter): Students and Timetable screens |
+| `app.py` | The desktop app (Tkinter): Today, Students and Timetable screens |
 | `reference_data.py` | Fixed settings: locations, terms, days off, drop-down choices |
 | `tests/` | Automated tests: unit, integration and data quality |
 | `studio.db` | The SQLite database (the app's single data file) |
@@ -26,13 +26,22 @@ python3 export_data.py             # writes data/*.csv and powerbi/*.csv
 sqlite3 studio.db < reports.sql    # runs the reports
 ```
 
-## Desktop app (version 1)
+## Desktop app
 
 ```bash
 python3 app.py                     # Ubuntu may first need: sudo apt install python3-tk
 python3 -m unittest discover tests # run all the tests (about 5 seconds)
 ```
 
+- **Today tab** (opens first): the day's students from the timetable, with ◀ ▶ to step between teaching days.
+  - For each student: Attended or Absent, a "2+ hours notice" tick, and a note with quick-pick reasons ("again" is added automatically for a repeat in the same term).
+  - "Payment outstanding" is pre-ticked from the invoices, and a red ⚠ shows anyone more than 14 days late.
+  - Each row shows straight away whether the lesson is charged or free under the rules.
+  - Changes save instantly. Recorded lessons stay clearly marked when you come back to a day: the Attended or Absent button stays pressed, and a status line shows the note, notice, charge and when it was saved.
+  - Past days can be corrected, and Clear removes a mistaken entry. "Day complete" shows once everyone is recorded.
+  - **History** (or click a student's name) lists every lesson recorded for that student, for this term, this year or everything, with a summary. Double-click a lesson to open that day.
+  - "Teacher sick today" cancels every lesson that day without charge, and can be undone.
+  - A warning lists earlier teaching days (last 90 days) with lessons not yet recorded.
 - **Students tab:** search, add, edit, set lesson time, end enrolment.
 - **Timetable tab:** the weekly timetable as at any date, filtered by location. Add or change lesson times. Clashes are blocked, and the day's existing bookings are shown so free gaps are easy to spot.
 - **Backups:** each day the app is opened, it copies `studio.db` into `backups/`.
@@ -40,7 +49,7 @@ python3 -m unittest discover tests # run all the tests (about 5 seconds)
 
 ## Tests
 
-67 automated tests, all run with Python's built-in `unittest`:
+77 automated tests, all run with Python's built-in `unittest`:
 
 | File | Type | What it checks |
 |---|---|---|

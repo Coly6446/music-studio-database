@@ -201,6 +201,9 @@ if DB_PATH.exists():
 con = db.connect(DB_PATH)
 db.create_schema(con)
 reference_data.load_into(con)
+# Days the teacher was sick in the fake data (in real use, the Today screen records these)
+con.executemany("INSERT INTO days_off VALUES (?, 'teacher_sick')",
+                [("2025-05-20",), ("2025-08-14",), ("2025-08-15",), ("2026-03-11",), ("2026-06-22",)])
 
 
 def find_free_slot(loc, minutes, from_date, ignore_student=None):

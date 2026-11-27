@@ -17,14 +17,18 @@ TERMS = [
     (2026, 3, "2026-07-21", "2026-09-25"), (2026, 4, "2026-10-13", "2026-12-17"),
 ]
 
+# Public holidays that fall in term time (no lessons). Teacher sick days are
+# recorded in the app (Today screen), not here.
 DAYS_OFF = [
     ("2025-06-09", "public_holiday"),          # King's Birthday
     ("2026-06-08", "public_holiday"),
-    ("2025-05-20", "teacher_sick"),
-    ("2025-08-14", "teacher_sick"), ("2025-08-15", "teacher_sick"),
-    ("2026-03-11", "teacher_sick"),
-    ("2026-06-22", "teacher_sick"),
 ]
+
+# Quick-pick reasons for a missed lesson on the Today screen
+ABSENCE_REASONS = ["Sick", "Forgot lesson", "Forgot cello to school", "School excursion",
+                   "School camp", "Exams / study", "Family holiday", "Sport carnival",
+                   "Doctor's appointment", "No-show, no reply", "Work commitment",
+                   "Travelling for work"]
 
 GRADES = ["Beginner", "AMEB Preliminary"] + [f"AMEB Grade {n}" for n in range(1, 9)]
 PAYMENT_TYPES = ["Bank transfer", "Cash"]

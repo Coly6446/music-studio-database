@@ -216,5 +216,114 @@ class TimetableTests(unittest.TestCase):
         self.assertEqual(len(db.slots_on(self.con, "2026-02-10")), 0)   # a Tuesday
 
 
+class TodayTests(unittest.TestCase):
+    """The functions behind the Today screen. Term 1 2026 starts Monday 2 Feb."""
+
+    def setUp(self):
+        self.con = new_db()
+        self.plc = enrol(self.con, first="Pia", loc="PLC")
+        self.home = enrol(self.con, first="Hal", loc="HOME")
+        db.add_slot(self.con, self.plc, 0, "09:00", 30, "2026-02-02")    # Mondays at PLC
+        db.add_slot(self.con, self.home, 0, "17:00", 30, "2026-02-02")   # Mondays at home
+
+    def tearDown(self):
+        self.con.close()
+
+    def slot(self, student, d):
+        return next(s for s in db.slots_on(self.con, d) if s["student_id"] == student)
+
+    def record(self, student, d, status, notice=False, note=None):
+        return db.save_lesson(self.con, self.slot(student, d), d, status, notice, note)
+
+    def test_term_week(self):
+        self.assertEqual(db.term_week(self.con, "2026-02-02"), (2026, 1, 1))
+        self.assertEqual(db.term_week(self.con, "2026-02-16"), (2026, 1, 3))
+        self.assertIsNone(db.term_week(self.con, "2026-01-12"))          # holidays
+
+    def test_next_and_previous_teaching_day(self):
+        self.assertEqual(str(db.next_teaching_day(self.con, "2026-02-02")), "2026-02-09")
+        self.assertEqual(str(db.next_teaching_day(self.con, "2026-02-09", -1)), "2026-02-02")
+        self.assertIsNone(db.next_teaching_day(self.con, "2026-02-02", -1, max_days=30))
+        self.assertEqual(str(db.next_teaching_day(self.con, "2026-06-01")), "2026-06-15")  # 8 Jun is a public holiday
+
+    def test_save_then_correct_keeps_one_row(self):
+        first = self.record(self.plc, "2026-02-02", "attended")
+        again = self.record(self.plc, "2026-02-02", "absent", notice=True, note="Sick")
+        self.assertEqual(first, again)
+        rows = self.con.execute("SELECT * FROM lessons").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["status"], rows[0]["notice_given"], rows[0]["note"]),
+                         ("absent", 1, "Sick"))
+
+    def test_attended_clears_notice_and_note(self):
+        self.record(self.plc, "2026-02-02", "absent", notice=True, note="Sick")
+        self.record(self.plc, "2026-02-02", "attended", notice=True, note="Sick")
+        row = db.lesson_on(self.con, self.plc, "2026-02-02")
+        self.assertEqual((row["notice_given"], row["note"]), (0, None))
+
+    def test_delete_lesson(self):
+        self.record(self.plc, "2026-02-02", "attended")
+        db.delete_lesson(self.con, self.plc, "2026-02-02")
+        self.assertIsNone(db.lesson_on(self.con, self.plc, "2026-02-02"))
+
+    def test_again_only_within_the_same_term(self):
+        self.assertEqual(db.note_with_again(self.con, self.plc, "2026-02-09", "Sick"), "Sick")
+        self.record(self.plc, "2026-02-02", "absent", note="Sick")
+        self.assertEqual(db.note_with_again(self.con, self.plc, "2026-02-09", "Sick"), "Sick again")
+        self.assertEqual(db.note_with_again(self.con, self.plc, "2026-02-09", "Forgot lesson"),
+                         "Forgot lesson")
+        self.assertEqual(db.note_with_again(self.con, self.plc, "2026-04-27", "Sick"), "Sick")  # Term 2
+
+    def test_charge_preview_matches_the_view(self):
+        """Record a term of absences and check the preview agreed with the view each time."""
+        days = ["2026-02-02", "2026-02-09", "2026-02-16", "2026-02-23", "2026-03-02"]
+        notices = [True, False, True, True, True]
+        for d, notice in zip(days, notices):
+            for student in (self.plc, self.home):
+                preview, _ = db.charge_preview(self.con, student, d, "absent", notice)
+                lesson_id = self.record(student, d, "absent", notice=notice, note="Sick")
+                actual = self.con.execute("SELECT is_charged FROM lesson_charges WHERE lesson_id = ?",
+                                          (lesson_id,)).fetchone()[0]
+                self.assertEqual(bool(actual), preview, f"{student} {d}")
+        plc = [r[0] for r in self.con.execute("SELECT is_charged FROM lesson_charges WHERE student_id = ? "
+                                              "ORDER BY lesson_date", (self.plc,))]
+        self.assertEqual(plc, [0, 1, 0, 1, 1])     # notice+free, no notice, notice+free, over limit x2
+        home = [r[0] for r in self.con.execute("SELECT is_charged FROM lesson_charges WHERE student_id = ?",
+                                               (self.home,))]
+        self.assertEqual(home, [0] * 5)            # home: missed lessons never charged
+
+    def test_teacher_sick_day_and_undo(self):
+        self.record(self.plc, "2026-02-02", "attended")
+        db.set_teacher_sick(self.con, "2026-02-02")
+        statuses = [r[0] for r in self.con.execute("SELECT status FROM lessons WHERE lesson_date = '2026-02-02'")]
+        self.assertEqual(statuses, ["teacher_cancelled"] * 2)
+        self.assertEqual(db.is_day_off(self.con, "2026-02-02"), "teacher_sick")
+        charged = self.con.execute("SELECT SUM(is_charged) FROM lesson_charges").fetchone()[0]
+        self.assertEqual(charged, 0)
+        db.set_teacher_sick(self.con, "2026-02-02", False)
+        self.assertIsNone(db.is_day_off(self.con, "2026-02-02"))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM lessons").fetchone()[0], 0)
+
+    def test_lesson_history(self):
+        self.record(self.plc, "2026-02-02", "attended")
+        self.record(self.plc, "2026-02-09", "absent", notice=False, note="Forgot lesson")
+        self.record(self.plc, "2026-04-27", "attended")                    # Term 2
+        everything = db.lesson_history(self.con, self.plc)
+        self.assertEqual([r["lesson_date"] for r in everything],
+                         ["2026-04-27", "2026-02-09", "2026-02-02"])         # newest first
+        term1 = db.lesson_history(self.con, self.plc, 2026, 1)
+        self.assertEqual([(r["status"], r["is_charged"], r["note"]) for r in term1],
+                         [("absent", 1, "Forgot lesson"), ("attended", 1, None)])
+        self.assertEqual(db.lesson_history(self.con, self.home), [])
+
+    def test_unrecorded_days(self):
+        self.record(self.plc, "2026-02-02", "attended")
+        self.record(self.home, "2026-02-02", "attended")
+        self.record(self.plc, "2026-02-09", "attended")
+        missing = db.unrecorded_days(self.con, "2026-02-17", since="2026-02-02")
+        self.assertEqual([(str(d), n) for d, n in missing], [("2026-02-09", 1), ("2026-02-16", 2)])
+        self.assertEqual(db.unrecorded_days(self.con, "2026-02-09", since="2026-02-02"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

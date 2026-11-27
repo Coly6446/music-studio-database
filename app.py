@@ -1,5 +1,5 @@
 """
-app.py - Music Studio desktop app (version 1: students and timetable).
+app.py - Music Studio desktop app: Today, Students and Timetable screens.
 
 Run:  python3 app.py
 (On Ubuntu, Tkinter may need installing first:  sudo apt install python3-tk)
@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import tkinter as tk
 import tkinter.font as tkfont
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -363,6 +363,415 @@ class SlotForm(Dialog):
         self.destroy()
 
 
+
+# ====================================================================== today tab
+class ScrollFrame(ttk.Frame):
+    """A frame with a vertical scrollbar; put widgets in .inner."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, highlightthickness=0)
+        bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = ttk.Frame(self.canvas)
+        self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=bar.set)
+        self.inner.bind("<Configure>", lambda e: self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
+            self.window, width=e.width))
+        bar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        # Mouse wheel scrolls the list while the pointer is over it (Windows, Mac and Linux)
+        self.canvas.bind("<Enter>", lambda e: self._wheel(True))
+        self.canvas.bind("<Leave>", lambda e: self._wheel(False))
+
+    def _wheel(self, on):
+        if on:
+            self.canvas.bind_all("<MouseWheel>", lambda e: self.canvas.yview_scroll(
+                int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units"))
+            self.canvas.bind_all("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
+            self.canvas.bind_all("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+        else:
+            for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                self.canvas.unbind_all(ev)
+
+
+class LessonRow:
+    """One student on the Today screen. Every change is saved straight away."""
+
+    def __init__(self, tab, parent, row, slot, d):
+        self.tab, self.con, self.slot, self.d = tab, tab.app.con, slot, d
+        self.sid = slot["student_id"]
+        self.price = round(slot["rate_per_hour"] * slot["minutes"] / 60, 2)
+        existing = db.lesson_on(self.con, self.sid, d)
+        overdue = db.amount_overdue(self.con, self.sid, d) > 0
+
+        self.status = tk.StringVar(value=existing["status"] if existing else "")
+        self.notice = tk.BooleanVar(value=bool(existing["notice_given"]) if existing else False)
+        self.outstanding = tk.BooleanVar(
+            value=bool(existing["payment_outstanding"]) if existing else overdue)
+        self.saved_note = (existing["note"] if existing else None) or ""
+
+        pad = {"padx": 6, "pady": 5}
+        ttk.Label(parent, text=f"{slot['start_time']}-{end_time(slot['start_time'], slot['minutes'])}"
+                  ).grid(row=row, column=0, sticky="nw", **pad)
+        who = ttk.Frame(parent)
+        who.grid(row=row, column=1, sticky="nw", **pad)
+        name = ttk.Label(who, text=f"{slot['first_name']} {slot['last_name']}", font=tab.bold,
+                         cursor="hand2")
+        name.pack(anchor="w")
+        name.bind("<Button-1>", lambda e: self.tab.open_history(self.sid))
+        ttk.Label(who, text=f"{slot['location_id']} · {slot['minutes']} min · ${self.price:.2f}",
+                  foreground="#666").pack(anchor="w")
+
+        buttons = ttk.Frame(parent)
+        buttons.grid(row=row, column=2, sticky="nw", **pad)
+        # Toolbutton style: each choice looks like a button that stays pressed (and coloured) when chosen
+        self.radios = [ttk.Radiobutton(buttons, text=text, value=value, variable=self.status,
+                                       command=self.status_changed, style=style, width=9)
+                       for text, value, style in (("Attended", "attended", "Attended.Toolbutton"),
+                                                  ("Absent", "absent", "Absent.Toolbutton"))]
+        for r in self.radios:
+            r.pack(side="left", padx=(0, 6))
+
+        self.notice_box = ttk.Checkbutton(parent, text="2+ hours notice", variable=self.notice,
+                                          command=self.save)
+        self.notice_box.grid(row=row, column=3, sticky="nw", **pad)
+
+        self.note = ttk.Combobox(parent, values=ref.ABSENCE_REASONS, width=26)
+        self.note.insert(0, self.saved_note)
+        self.note.grid(row=row, column=4, sticky="nw", **pad)
+        self.note.bind("<<ComboboxSelected>>", self.reason_picked)
+        self.note.bind("<Return>", lambda e: self.note_typed())
+        self.note.bind("<FocusOut>", lambda e: self.note_typed())
+
+        pay = ttk.Frame(parent)
+        pay.grid(row=row, column=5, sticky="nw", **pad)
+        ttk.Checkbutton(pay, text="Payment outstanding", variable=self.outstanding,
+                        command=self.save).pack(anchor="w")
+        late = tab.late.get(self.sid)
+        if late:
+            tk.Label(pay, text=f"⚠ {late['days_late']} days late (${late['amount_overdue']:,.2f})",
+                     fg="#9b1c1c").pack(anchor="w")
+
+        record = ttk.Frame(parent)
+        record.grid(row=row, column=6, sticky="nw", **pad)
+        self.status_label = tk.Label(record, font=tab.bold, anchor="w", width=34)
+        self.status_label.pack(anchor="w")
+        self.result = ttk.Label(record, foreground="#555")
+        self.result.pack(anchor="w")
+        actions = ttk.Frame(parent)
+        actions.grid(row=row, column=7, sticky="nw", **pad)
+        self.clear_button = ttk.Button(actions, text="Clear", width=7, command=self.clear)
+        self.clear_button.pack(anchor="w")
+        ttk.Button(actions, text="History", width=7,
+                   command=lambda: self.tab.open_history(self.sid)).pack(anchor="w", pady=(3, 0))
+        self.update_look()
+
+    # ---- reacting to clicks
+    def status_changed(self):
+        if self.status.get() == "attended":
+            self.notice.set(False)
+            self.note.delete(0, "end")
+        elif not self.note.get():
+            self.note.focus_set()           # ready to pick a reason
+        self.save()
+
+    def reason_picked(self, _event=None):
+        """A quick-pick reason: add 'again' if it happened earlier this term, and mark absent."""
+        text = db.note_with_again(self.con, self.sid, self.d, self.note.get())
+        self.note.set(text)
+        if self.status.get() != "absent":
+            self.status.set("absent")
+        self.save()
+
+    def note_typed(self):
+        if self.note.get().strip() != self.saved_note and self.status.get() == "absent":
+            self.save()
+
+    def clear(self):
+        db.delete_lesson(self.con, self.sid, self.d)
+        self.con.commit()
+        self.status.set("")
+        self.notice.set(False)
+        self.note.delete(0, "end")
+        self.saved_note = ""
+        self.outstanding.set(db.amount_overdue(self.con, self.sid, self.d) > 0)
+        self.update_look()
+        self.tab.update_summary()
+        self.tab.update_backlog()
+
+    # ---- saving
+    def save(self):
+        status = self.status.get()
+        if not status:                        # nothing to save until attended/absent is chosen
+            self.update_look()
+            return
+        try:
+            db.save_lesson(self.con, self.slot, self.d, status, self.notice.get(),
+                           self.note.get(), self.outstanding.get())
+            self.con.commit()
+        except (ValueError, sqlite3.Error) as e:
+            self.con.rollback()
+            return show_error(self.tab, f"Couldn't save: {e}")
+        self.saved_note = self.note.get().strip() if status == "absent" else ""
+        self.update_look()
+        self.tab.update_summary()
+        self.tab.update_backlog()
+
+    def update_look(self):
+        status = self.status.get()
+        cancelled = status == "teacher_cancelled"
+        for r in self.radios:
+            r.config(state="disabled" if cancelled else "normal")
+        self.notice_box.config(state="normal" if status == "absent" else "disabled")
+        self.note.config(state="disabled" if status in ("attended", "teacher_cancelled") else "normal")
+        self.clear_button.config(state="disabled" if cancelled or not status else "normal")
+        if not status:
+            self.status_label.config(text="\u2013 Not recorded", fg="#888")
+            self.result.config(text="")
+            return
+        lesson = db.lesson_on(self.con, self.sid, self.d)
+        row = self.con.execute("SELECT is_charged, absence_outcome FROM lesson_charges "
+                               "WHERE lesson_id = ?", (lesson["lesson_id"],)).fetchone()
+        saved = datetime.fromisoformat(lesson["recorded_at"]).strftime("%d %b %H:%M").lstrip("0")
+        if cancelled:
+            self.status_label.config(text="Cancelled: teacher sick", fg="#475569")
+            charge = "Free"
+        elif status == "attended":
+            self.status_label.config(text="\u2713 Attended", fg="#1a7f37")
+            charge = f"Charged ${self.price:.2f}"
+        else:
+            parts = ["\u2717 Absent"] + ([lesson["note"]] if lesson["note"] else []) + \
+                    (["notice given"] if lesson["notice_given"] else [])
+            self.status_label.config(text=" \u00b7 ".join(parts), fg="#b42318")
+            charge = row["absence_outcome"].replace("Charged", f"Charged ${self.price:.2f}")
+        self.result.config(text=f"{charge}  \u00b7  saved {saved}")
+
+
+class HistoryDialog(Dialog):
+    """Every lesson recorded for one student, with a filter and a summary.
+    Double-click a lesson to open that day on the Today screen."""
+
+    def __init__(self, app, student_id, around, on_pick):
+        s = db.get_student(app.con, student_id)
+        super().__init__(app, f"Lesson history: {s['first_name']} {s['last_name']}")
+        self.resizable(True, True)
+        self.app, self.sid, self.on_pick = app, student_id, on_pick
+        self.tw = db.term_week(app.con, around) or db.term_week(
+            app.con, db.next_teaching_day(app.con, around, -1) or around)
+
+        top = ttk.Frame(self.body)
+        top.grid(row=0, column=0, sticky="ew")
+        ttk.Label(top, text="Show:").pack(side="left")
+        choices = ["All lessons"]
+        if self.tw:
+            choices = [f"Term {self.tw[1]} {self.tw[0]}", f"All of {self.tw[0]}", "All lessons"]
+        self.filter = ttk.Combobox(top, values=choices, state="readonly", width=16)
+        self.filter.set(choices[0])
+        self.filter.pack(side="left", padx=6)
+        self.filter.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        self.totals = ttk.Label(self.body, foreground="#555")
+        self.totals.grid(row=1, column=0, sticky="w", pady=(8, 4))
+
+        cols = [("date", "Date", 110), ("status", "Status", 100), ("notice", "Notice", 60),
+                ("note", "Note", 170), ("charge", "Charge", 230), ("owing", "Owing", 60)]
+        self.tree = ttk.Treeview(self.body, columns=[c[0] for c in cols], show="headings", height=16)
+        for key, title, width in cols:
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="w")
+        self.tree.tag_configure("absent", foreground="#b42318")
+        self.tree.tag_configure("cancelled", foreground="#64748b")
+        self.tree.grid(row=2, column=0, sticky="nsew")
+        self.tree.bind("<Double-1>", lambda e: self.pick())
+        ttk.Label(self.body, text="Double-click a lesson to open that day.", foreground="#777"
+                  ).grid(row=3, column=0, sticky="w", pady=(6, 0))
+        bar = ttk.Frame(self.body)
+        bar.grid(row=4, column=0, sticky="e", pady=(8, 0))
+        ttk.Button(bar, text="Close", command=self.destroy).pack(side="right")
+        self.refresh()
+
+    def refresh(self):
+        choice = self.filter.get()
+        year = term = None
+        if choice.startswith("Term"):
+            year, term = self.tw[0], self.tw[1]
+        elif choice.startswith("All of"):
+            year = self.tw[0]
+        lessons = db.lesson_history(self.app.con, self.sid, year, term)
+        self.tree.delete(*self.tree.get_children())
+        for l in lessons:
+            status = {"attended": "✓ Attended", "absent": "✗ Absent",
+                      "teacher_cancelled": "Cancelled"}[l["status"]]
+            charge = (f"Charged ${l['price']:.2f}" if l["status"] == "attended"
+                      else "Free (teacher sick)" if l["status"] == "teacher_cancelled"
+                      else l["absence_outcome"].replace("Charged", f"Charged ${l['price']:.2f}"))
+            tag = {"absent": ("absent",), "teacher_cancelled": ("cancelled",)}.get(l["status"], ())
+            self.tree.insert("", "end", iid=l["lesson_date"], tags=tag, values=(
+                date.fromisoformat(l["lesson_date"]).strftime("%a %d %b %Y"), status,
+                "Yes" if l["notice_given"] else "", l["note"] or "", charge,
+                "Yes" if l["payment_outstanding"] else ""))
+        attended = sum(l["status"] == "attended" for l in lessons)
+        absent = [l for l in lessons if l["status"] == "absent"]
+        free = sum(not l["is_charged"] for l in absent)
+        charged = sum(l["price"] * l["is_charged"] for l in lessons)
+        self.totals.config(text=f"{len(lessons)} lessons  ·  {attended} attended  ·  "
+                                f"{len(absent)} absent ({free} free)  ·  ${charged:,.2f} charged")
+
+    def pick(self):
+        sel = self.tree.selection()
+        if sel:
+            self.destroy()
+            self.on_pick(date.fromisoformat(sel[0]))
+
+
+class TodayTab(ttk.Frame):
+    """The daily screen: tick off each student as their lesson happens."""
+
+    def __init__(self, app):
+        super().__init__(app.notebook, padding=10)
+        self.app, self.rows, self.late = app, [], {}
+        self.bold = tkfont.nametofont("TkDefaultFont").copy()
+        self.bold.configure(weight="bold")
+        self.day = date.today()
+        style = ttk.Style(self)
+        for name, fill, text in (("Attended.Toolbutton", "#c9f0d3", "#14532d"),
+                                 ("Absent.Toolbutton", "#fbd5d0", "#7f1d1d")):
+            style.configure(name, padding=(8, 3), anchor="center")
+            style.map(name, background=[("selected", fill), ("active", "#e5e7eb")],
+                      foreground=[("selected", text)], relief=[("selected", "sunken")])
+
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        ttk.Button(top, text="◀", width=3, command=lambda: self.step(-1)).pack(side="left")
+        self.date_entry = ttk.Entry(top, width=12)
+        self.date_entry.pack(side="left", padx=4)
+        self.date_entry.bind("<Return>", lambda e: self.go_to_typed())
+        ttk.Button(top, text="▶", width=3, command=lambda: self.step(1)).pack(side="left")
+        ttk.Button(top, text="Today", command=lambda: self.show(date.today())).pack(side="left", padx=6)
+        self.heading = ttk.Label(top, font=self.bold)
+        self.heading.pack(side="left", padx=10)
+        self.sick_button = ttk.Button(top, command=self.toggle_sick)
+        self.sick_button.pack(side="right")
+
+        self.summary = ttk.Label(self, foreground="#555")
+        self.summary.pack(fill="x", pady=(8, 0))
+        self.backlog = ttk.Frame(self)
+        self.backlog_label = tk.Label(self.backlog, bg="#fff4e5", fg="#8a4b00", anchor="w", padx=8)
+        self.backlog_label.pack(side="left", fill="x", expand=True)
+        self.backlog_button = ttk.Button(self.backlog, text="Go to the first one")
+        self.backlog_button.pack(side="right")
+
+        self.list = ScrollFrame(self)
+        self.list.pack(fill="both", expand=True, pady=(8, 0))
+        self.empty = ttk.Label(self.list.inner, foreground="#666", padding=20)
+
+    # ---- moving between days
+    def show(self, d):
+        self.day = d
+        self.refresh()
+
+    def step(self, direction):
+        nxt = db.next_teaching_day(self.app.con, self.day, direction)
+        if nxt:
+            self.show(nxt)
+        else:
+            show_error(self, "No teaching days found that way.")
+
+    def go_to_typed(self):
+        try:
+            self.show(db.parse_date(self.date_entry.get(), "Date"))
+        except ValueError as e:
+            show_error(self, str(e))
+
+    # ---- drawing the day
+    def refresh(self):
+        con, d = self.app.con, self.day
+        self.date_entry.delete(0, "end")
+        self.date_entry.insert(0, d.isoformat())
+        for r in self.rows:
+            for w in r.widgets:
+                w.destroy()
+        self.rows = []
+        self.empty.grid_forget()
+
+        tw = db.term_week(con, d)
+        when = d.strftime("%A %d %B %Y").replace(" 0", " ")
+        self.heading.config(text=f"{when}   –   Term {tw[1]}, Week {tw[2]}" if tw else when)
+        day_off = db.is_day_off(con, d)
+        self.sick_button.config(text="Undo teacher sick day" if day_off == "teacher_sick"
+                                else "Teacher sick today")
+        slots = db.slots_on(con, d) if tw and day_off != "public_holiday" else []
+        self.sick_button.config(state="normal" if slots else "disabled")
+
+        if not tw:
+            self.empty.config(text="School holidays: no lessons.")
+        elif day_off == "public_holiday":
+            self.empty.config(text="Public holiday: no lessons.")
+        elif not slots:
+            self.empty.config(text=f"No lessons timetabled on a {d.strftime('%A')}.")
+        if not slots:
+            self.empty.grid(row=0, column=0, columnspan=8, sticky="w")
+
+        self.late = {r["student_id"]: r for r in db.late_payers(con, d)}
+        for i, slot in enumerate(slots):
+            before = set(self.list.inner.grid_slaves())
+            row = LessonRow(self, self.list.inner, i, slot, d)
+            row.widgets = [w for w in self.list.inner.grid_slaves() if w not in before]
+            self.rows.append(row)
+        self.update_summary()
+        self.update_backlog()
+
+    def update_summary(self):
+        if not self.rows:
+            self.summary.config(text="")
+            return
+        done = [r for r in self.rows if r.status.get()]
+        absent = [r for r in done if r.status.get() == "absent"]
+        if len(done) == len(self.rows):
+            self.summary.config(text=f"\u2713 Day complete: all {len(self.rows)} lessons recorded  "
+                                     f"\u00b7  {len(absent)} absent", foreground="#1a7f37")
+        else:
+            self.summary.config(text=f"{len(self.rows)} students  \u00b7  {len(done)} recorded  "
+                                     f"\u00b7  {len(self.rows) - len(done)} to go  \u00b7  "
+                                     f"{len(absent)} absent", foreground="#555")
+
+    def update_backlog(self):
+        """Warn about past teaching days (in the last 90 days) not fully recorded."""
+        today = date.today()
+        missing = db.unrecorded_days(self.app.con, today, since=today - timedelta(days=90))
+        if missing:
+            first = missing[0][0]
+            n = sum(c for _, c in missing)
+            self.backlog_label.config(text=f"⚠  {n} lessons on {len(missing)} earlier day(s) "
+                                           f"aren't recorded yet, starting {first.strftime('%a %d %b')}.")
+            self.backlog_button.config(command=lambda: self.show(first))
+            self.backlog.pack(fill="x", pady=(6, 0), before=self.list)
+        else:
+            self.backlog.pack_forget()
+
+    def open_history(self, student_id):
+        HistoryDialog(self.app, student_id, self.day, on_pick=self.show).show()
+
+    # ---- teacher sick
+    def toggle_sick(self):
+        con, d = self.app.con, self.day
+        if db.is_day_off(con, d) == "teacher_sick":
+            if not messagebox.askyesno("Undo sick day", "Remove the teacher sick day? The cancelled "
+                                       "lessons will go back to 'not recorded'.", parent=self):
+                return
+            db.set_teacher_sick(con, d, False)
+        else:
+            recorded = [r for r in self.rows if r.status.get() not in ("", "teacher_cancelled")]
+            msg = f"Cancel all {len(self.rows)} lessons on this day? They won't be charged."
+            if recorded:
+                msg += f"\n\n{len(recorded)} lessons already recorded will be changed to cancelled."
+            if not messagebox.askyesno("Teacher sick", msg, parent=self):
+                return
+            db.set_teacher_sick(con, d, True)
+        con.commit()
+        self.refresh()
+
 # ====================================================================== students tab
 class StudentsTab(ttk.Frame):
     COLUMNS = [("id", "ID", 60), ("name", "Name", 170), ("age", "Age", 45),
@@ -607,8 +1016,10 @@ class StudioApp(tk.Tk):
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=8, pady=8)
+        self.today_tab = TodayTab(self)
         self.students_tab = StudentsTab(self)
         self.timetable_tab = TimetableTab(self)
+        self.notebook.add(self.today_tab, text="  Today  ")
         self.notebook.add(self.students_tab, text="  Students  ")
         self.notebook.add(self.timetable_tab, text="  Timetable  ")
         self.refresh_all()
@@ -634,6 +1045,7 @@ class StudioApp(tk.Tk):
             f"(as at {payments_as_at().isoformat()}):\n\n" + "\n".join(lines), parent=self)
 
     def refresh_all(self):
+        self.today_tab.refresh()
         self.students_tab.refresh()
         self.timetable_tab.refresh()
 

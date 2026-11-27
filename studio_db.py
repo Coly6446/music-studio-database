@@ -341,3 +341,151 @@ def overdue_by_student(con, on_date):
 def late_payers(con, on_date, min_days=LATE_PAYMENT_DAYS):
     """Students more than min_days past a due date (the warning list)."""
     return [r for r in overdue_by_student(con, on_date) if r["days_late"] > min_days]
+
+
+# ---------------------------------------------------------------- Today screen
+def term_week(con, d):
+    """(year, term, week number) for a date in term, or None in the holidays."""
+    t = term_for(con, d)
+    if not t:
+        return None
+    start = date.fromisoformat(t["start_date"])
+    monday = start - timedelta(days=start.weekday())
+    return t["year"], t["term"], (date.fromisoformat(iso(d)) - monday).days // 7 + 1
+
+
+def is_teaching_day(con, d):
+    """In term, not a public holiday, and at least one lesson timetabled."""
+    return bool(term_for(con, d)) and is_day_off(con, d) != "public_holiday" \
+        and bool(slots_on(con, d))
+
+
+def next_teaching_day(con, d, step=1, max_days=120):
+    """The next (step=1) or previous (step=-1) teaching day after d, or None."""
+    d = date.fromisoformat(iso(d))
+    for _ in range(max_days):
+        d += timedelta(days=step)
+        if is_teaching_day(con, d):
+            return d
+    return None
+
+
+def lesson_on(con, student_id, d):
+    return con.execute("SELECT * FROM lessons WHERE student_id = ? AND lesson_date = ?",
+                       (student_id, iso(d))).fetchone()
+
+
+def save_lesson(con, slot, d, status, notice_given=False, note=None, payment_outstanding=False):
+    """Record a lesson, or correct the one already recorded for that student and day."""
+    if status not in ("attended", "absent", "teacher_cancelled"):
+        raise ValueError(f"Unknown status: {status}")
+    if status != "absent":
+        notice_given = False
+        if status == "attended":
+            note = None
+    note = (note or "").strip() or None
+    existing = lesson_on(con, slot["student_id"], d)
+    now = datetime.now().isoformat(timespec="minutes")
+    if existing:
+        con.execute("""UPDATE lessons SET status = ?, notice_given = ?, note = ?,
+                       payment_outstanding = ?, recorded_at = ? WHERE lesson_id = ?""",
+                    (status, int(notice_given), note, int(payment_outstanding), now,
+                     existing["lesson_id"]))
+        return existing["lesson_id"]
+    return record_lesson(con, slot, d, status, notice_given, note, payment_outstanding, now)
+
+
+def delete_lesson(con, student_id, d):
+    """Remove a lesson record (to undo a mistaken entry)."""
+    con.execute("DELETE FROM lessons WHERE student_id = ? AND lesson_date = ?",
+                (student_id, iso(d)))
+
+
+def note_with_again(con, student_id, d, reason):
+    """'Sick' becomes 'Sick again' if the student already missed for that
+    reason earlier in the same term."""
+    t = term_for(con, d)
+    if not t or not reason:
+        return reason
+    earlier = con.execute("""
+        SELECT COUNT(*) FROM lessons
+        WHERE student_id = ? AND status = 'absent' AND lesson_date >= ? AND lesson_date < ?
+          AND (note = ? OR note = ? || ' again')""",
+        (student_id, t["start_date"], iso(d), reason, reason)).fetchone()[0]
+    return f"{reason} again" if earlier else reason
+
+
+def charge_preview(con, student_id, d, status, notice_given):
+    """Would this lesson be charged? Returns (is_charged, reason) using the same
+    rule as the lesson_charges view, counting only earlier lessons in the term."""
+    if status == "teacher_cancelled":
+        return False, "Free (teacher cancelled)"
+    if status == "attended":
+        return True, "Charged"
+    loc = con.execute("SELECT l.* FROM locations l JOIN students s USING (location_id) "
+                      "WHERE s.student_id = ?", (student_id,)).fetchone()
+    if loc["free_absences_per_term"] is None:
+        return False, "Free (no limit at this location)"
+    if not notice_given and loc["notice_hours_required"] > 0:
+        return True, f"Charged (less than {loc['notice_hours_required']} hours notice)"
+    t = term_for(con, d)
+    used = con.execute("""
+        SELECT COUNT(*) FROM lessons
+        WHERE student_id = ? AND status = 'absent' AND lesson_date >= ? AND lesson_date < ?
+          AND (notice_given = 1 OR ? = 0)""",
+        (student_id, t["start_date"], iso(d), loc["notice_hours_required"])).fetchone()[0]
+    if used < loc["free_absences_per_term"]:
+        return False, f"Free (notice given, {used + 1} of {loc['free_absences_per_term']} this term)"
+    return True, "Charged (over free limit)"
+
+
+def set_teacher_sick(con, d, sick=True):
+    """Mark a day as teacher sick (every lesson cancelled, none charged), or undo it.
+    Undoing removes only the cancellations, so the day can be recorded normally."""
+    d = iso(d)
+    if sick:
+        con.execute("INSERT OR REPLACE INTO days_off VALUES (?, 'teacher_sick')", (d,))
+        for slot in slots_on(con, d):
+            owing = amount_overdue(con, slot["student_id"], d) > 0
+            save_lesson(con, slot, d, "teacher_cancelled", note="Teacher sick",
+                        payment_outstanding=owing)
+    else:
+        con.execute("DELETE FROM days_off WHERE day = ? AND reason = 'teacher_sick'", (d,))
+        con.execute("DELETE FROM lessons WHERE lesson_date = ? AND status = 'teacher_cancelled'", (d,))
+
+
+def unrecorded_days(con, before, since=None):
+    """Teaching days before a date with lessons not yet recorded:
+    a list of (date, number of students missing)."""
+    first = since or con.execute("SELECT MIN(start_date) FROM terms").fetchone()[0]
+    d, end = date.fromisoformat(iso(first)), date.fromisoformat(iso(before))
+    recorded = {}
+    for r in con.execute("SELECT lesson_date, student_id FROM lessons WHERE lesson_date >= ?",
+                         (iso(first),)):
+        recorded.setdefault(r[0], set()).add(r[1])
+    out = []
+    while d < end:
+        if term_for(con, d) and is_day_off(con, d) != "public_holiday":
+            missing = [s for s in slots_on(con, d)
+                       if s["student_id"] not in recorded.get(d.isoformat(), set())]
+            if missing:
+                out.append((d, len(missing)))
+        d += timedelta(days=1)
+    return out
+
+
+def lesson_history(con, student_id, year=None, term=None):
+    """A student's recorded lessons, newest first, with whether each was charged."""
+    sql = """SELECT lc.lesson_id, lc.lesson_date, lc.year, lc.term, lc.start_time, lc.minutes,
+                    lc.price, lc.status, lc.notice_given, lc.note, lc.payment_outstanding,
+                    lc.is_charged, lc.absence_outcome, l.recorded_at
+             FROM lesson_charges lc JOIN lessons l USING (lesson_id)
+             WHERE lc.student_id = ?"""
+    args = [student_id]
+    if year is not None:
+        sql += " AND lc.year = ?"
+        args.append(year)
+    if term is not None:
+        sql += " AND lc.term = ?"
+        args.append(term)
+    return con.execute(sql + " ORDER BY lc.lesson_date DESC", args).fetchall()
