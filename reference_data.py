@@ -4,10 +4,10 @@ days with no lessons, and the choices offered in the app's drop-down lists.
 """
 
 LOCATIONS = [
-    # id,    name,                     $/hr, free misses/term, notice hours
-    ("PLC",  "Pymble Ladies' College", 105,  2,    2),
-    ("WR",   "West Ryde",              52,   2,    2),
-    ("HOME", "Home studio",            100,  None, 0),
+    # id,    name,                     $/hr, free misses/term, notice hours, cash allowed
+    ("PLC",  "Pymble Ladies' College", 105,  2,    2,  0),
+    ("WR",   "West Ryde",              52,   2,    2,  0),
+    ("HOME", "Home studio",            100,  None, 0,  1),
 ]
 
 TERMS = [
@@ -34,10 +34,16 @@ LESSON_LENGTHS = [30, 45, 60]
 # Minimum gap between lessons at different locations (travel time), in minutes
 MIN_TRAVEL_MINUTES = 60
 
+# A payment more than this many days past its due date shows a warning
+LATE_PAYMENT_DAYS = 14
+
 
 def load_into(con):
-    """Fill a brand-new database with the fixed settings (safe to run twice)."""
-    con.executemany("INSERT OR IGNORE INTO locations VALUES (?,?,?,?,?)", LOCATIONS)
+    """Fill the database with the fixed settings (safe to run again: existing
+    rows are kept, and each location's cash rule is brought up to date)."""
+    con.executemany("INSERT OR IGNORE INTO locations VALUES (?,?,?,?,?,?)", LOCATIONS)
+    con.executemany("UPDATE locations SET cash_allowed = ? WHERE location_id = ?",
+                    [(loc[5], loc[0]) for loc in LOCATIONS])
     con.executemany("INSERT OR IGNORE INTO terms VALUES (?,?,?,?)", TERMS)
     con.executemany("INSERT OR IGNORE INTO days_off VALUES (?,?)", DAYS_OFF)
     con.commit()

@@ -5,6 +5,7 @@ Run from the project folder:  python3 -m unittest discover tests -v
 Each test uses a fresh database in memory, so studio.db is never touched.
 """
 
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -45,9 +46,9 @@ class StudentTests(unittest.TestCase):
 
     def test_update_student(self):
         sid = enrol(self.con)
-        db.update_student(self.con, sid, cello_grade="AMEB Grade 3", payment_type="Cash")
+        db.update_student(self.con, sid, cello_grade="AMEB Grade 3", payment_schedule="Monthly")
         s = db.get_student(self.con, sid)
-        self.assertEqual((s["cello_grade"], s["payment_type"]), ("AMEB Grade 3", "Cash"))
+        self.assertEqual((s["cello_grade"], s["payment_schedule"]), ("AMEB Grade 3", "Monthly"))
 
     def test_update_rejects_unknown_column(self):
         sid = enrol(self.con)
@@ -74,6 +75,72 @@ class StudentTests(unittest.TestCase):
         db.end_enrolment(self.con, b, "2026-04-02")
         ids = [s["student_id"] for s in db.list_students(self.con, include_left=False)]
         self.assertEqual(ids, [a])
+
+
+class PaymentRuleTests(unittest.TestCase):
+    def setUp(self):
+        self.con = new_db()
+
+    def tearDown(self):
+        self.con.close()
+
+    def add(self, loc, ptype):
+        return db.add_student(self.con, "A", "B", "2012-01-01", "Beginner", loc, ptype,
+                              "Termly", "2026-02-02")
+
+    def test_allowed_payment_types(self):
+        self.assertEqual(db.allowed_payment_types(self.con, "PLC"), ["Bank transfer"])
+        self.assertEqual(db.allowed_payment_types(self.con, "WR"), ["Bank transfer"])
+        self.assertEqual(db.allowed_payment_types(self.con, "HOME"), ["Bank transfer", "Cash"])
+
+    def test_cash_blocked_at_plc_and_west_ryde(self):
+        for loc in ("PLC", "WR"):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.add(loc, "Cash")
+
+    def test_cash_allowed_at_home(self):
+        self.assertEqual(self.add("HOME", "Cash"), "S001")
+
+    def test_cannot_move_cash_student_to_plc(self):
+        sid = self.add("HOME", "Cash")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.update_student(self.con, sid, location_id="PLC")
+        db.update_student(self.con, sid, location_id="PLC", payment_type="Bank transfer")
+
+
+class LatePaymentTests(unittest.TestCase):
+    def setUp(self):
+        self.con = new_db()
+        self.sid = enrol(self.con)
+        db.create_invoice(self.con, "INV-1", self.sid, "2026-02-02", "2026-02-16", "2026 T1",
+                          900, "Term fees")
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_not_overdue_before_due_date(self):
+        self.assertEqual(db.overdue_by_student(self.con, "2026-02-16"), [])
+
+    def test_overdue_but_not_late_yet(self):
+        rows = db.overdue_by_student(self.con, "2026-03-02")        # 14 days after due
+        self.assertEqual((rows[0]["days_late"], rows[0]["amount_overdue"]), (14, 900))
+        self.assertEqual(db.late_payers(self.con, "2026-03-02"), [])
+
+    def test_more_than_two_weeks_late(self):
+        late = db.late_payers(self.con, "2026-03-03")               # 15 days after due
+        self.assertEqual(late[0]["student_id"], self.sid)
+
+    def test_part_payment_reduces_amount(self):
+        db.record_payment(self.con, "INV-1", "2026-02-20", 400, "Bank transfer")
+        self.assertEqual(db.late_payers(self.con, "2026-03-03")[0]["amount_overdue"], 500)
+
+    def test_paid_in_full_clears_warning(self):
+        db.record_payment(self.con, "INV-1", "2026-02-20", 900, "Bank transfer")
+        self.assertEqual(db.late_payers(self.con, "2026-03-03"), [])
+
+    def test_payment_after_the_date_does_not_count_yet(self):
+        db.record_payment(self.con, "INV-1", "2026-03-10", 900, "Bank transfer")
+        self.assertEqual(len(db.late_payers(self.con, "2026-03-03")), 1)
 
 
 class TimetableTests(unittest.TestCase):

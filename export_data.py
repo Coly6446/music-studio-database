@@ -12,19 +12,23 @@ Run after generate_fake_data.py (or any time the app has added data):
 """
 
 import csv
+import os
 import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).parent
-con = sqlite3.connect(HERE / "studio.db")
-(HERE / "data").mkdir(exist_ok=True)
-(HERE / "powerbi").mkdir(exist_ok=True)
+# Tests set these to read a temporary database and write to a temporary folder
+DB_PATH = Path(os.environ.get("STUDIO_DB", HERE / "studio.db"))
+OUT = Path(os.environ.get("STUDIO_EXPORT_DIR", HERE))
+con = sqlite3.connect(DB_PATH)
+(OUT / "data").mkdir(parents=True, exist_ok=True)
+(OUT / "powerbi").mkdir(parents=True, exist_ok=True)
 
 
 def export(path, sql):
     cur = con.execute(sql)
-    with open(HERE / path, "w", newline="", encoding="utf-8") as fh:
+    with open(OUT / path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow([c[0] for c in cur.description])
         w.writerows(cur)
@@ -87,12 +91,12 @@ export("powerbi/dim_students.csv", f"""
 export("powerbi/dim_locations.csv", """
     SELECT location_id, name AS location_name, hourly_rate,
            COALESCE(free_absences_per_term, '') AS free_absences_per_term,
-           notice_hours_required
+           notice_hours_required, cash_allowed
     FROM locations""")
 
 terms = con.execute("SELECT year, term, start_date, end_date FROM terms").fetchall()
 off = dict(con.execute("SELECT day, reason FROM days_off").fetchall())
-with open(HERE / "powerbi/dim_date.csv", "w", newline="", encoding="utf-8") as fh:
+with open(OUT / "powerbi/dim_date.csv", "w", newline="", encoding="utf-8") as fh:
     w = csv.writer(fh)
     w.writerow(["date", "year", "month", "month_name", "quarter", "weekday", "weekday_no",
                 "term", "term_label", "is_term_day", "season", "day_off"])
@@ -108,5 +112,5 @@ with open(HERE / "powerbi/dim_date.csv", "w", newline="", encoding="utf-8") as f
         d += timedelta(days=1)
 
 for folder in ("data", "powerbi"):
-    for f in sorted((HERE / folder).glob("*.csv")):
+    for f in sorted((OUT / folder).glob("*.csv")):
         print(f"{folder}/{f.name}: {sum(1 for _ in open(f)) - 1} rows")

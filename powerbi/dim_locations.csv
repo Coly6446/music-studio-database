@@ -1,4 +1,4 @@
-location_id,location_name,hourly_rate,free_absences_per_term,notice_hours_required
-PLC,Pymble Ladies' College,105.0,2,2
-WR,West Ryde,52.0,2,2
-HOME,Home studio,100.0,,0
+location_id,location_name,hourly_rate,free_absences_per_term,notice_hours_required,cash_allowed
+PLC,Pymble Ladies' College,105.0,2,2,0
+WR,West Ryde,52.0,2,2,0
+HOME,Home studio,100.0,,0,1

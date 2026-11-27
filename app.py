@@ -21,6 +21,11 @@ import studio_db as db
 HERE = Path(__file__).parent
 DB_PATH = HERE / "studio.db"
 BACKUP_DIR = HERE / "backups"
+# The fake data stops on 2026-11-14, so payment warnings are worked out as at
+# that date. When you start using the app for real, set DEMO_DATE = None
+# and warnings will use today's date.
+DEMO_DATE = date(2026, 11, 14)
+
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 TIMES = [f"{h:02d}:{m:02d}" for h in range(7, 21) for m in (0, 15, 30, 45)]
 
@@ -38,6 +43,10 @@ def open_database():
         if not backup.exists():
             shutil.copy2(DB_PATH, backup)
     return con
+
+
+def payments_as_at():
+    return DEMO_DATE or date.today()
 
 
 def end_time(start, minutes):
@@ -105,6 +114,8 @@ class StudentForm(Dialog):
         self.rate = self.add_field("Rate per hour ($) *", ttk.Entry(self.body, width=32))
         self.ptype = self.add_field("Payment type *", ttk.Combobox(
             self.body, values=ref.PAYMENT_TYPES, state="readonly"))
+        self.ptype_note = ttk.Label(self.body, foreground="#555")
+        self.add_field("", self.ptype_note)
         self.schedule = self.add_field("Payment schedule *", ttk.Combobox(
             self.body, values=ref.PAYMENT_SCHEDULES, state="readonly"))
         self.start = self.add_field("Start date * (YYYY-MM-DD)", ttk.Entry(self.body, width=32))
@@ -127,6 +138,7 @@ class StudentForm(Dialog):
                                    if l["location_id"] == s["location_id"]))
             self.ptype.set(s["payment_type"])
             self.schedule.set(s["payment_schedule"])
+            self.update_payment_choices()
         else:
             self.grade.set("Beginner")
             self.ptype.set("Bank transfer")
@@ -141,6 +153,21 @@ class StudentForm(Dialog):
         loc = self.locations[self.location.get()]
         self.rate.delete(0, "end")
         self.rate.insert(0, f"{loc['hourly_rate']:g}")
+        self.update_payment_choices()
+
+    def update_payment_choices(self):
+        """Only offer the payment types this location allows."""
+        loc = self.locations[self.location.get()]
+        allowed = db.allowed_payment_types(self.app.con, loc["location_id"])
+        self.ptype.config(values=allowed)
+        if self.ptype.get() not in allowed:
+            self.ptype.set(allowed[0])
+        if len(allowed) == 1:
+            self.ptype.config(state="disabled")
+            self.ptype_note.config(text=f"{loc['name']}: {allowed[0].lower()} only")
+        else:
+            self.ptype.config(state="readonly")
+            self.ptype_note.config(text="")
 
     def save(self):
         try:
@@ -162,6 +189,9 @@ class StudentForm(Dialog):
             email = self.email.get().strip()
             if email and "@" not in email:
                 raise ValueError("That email address doesn't look right.")
+            location_id = self.locations[self.location.get()]["location_id"]
+            if self.ptype.get() not in db.allowed_payment_types(self.app.con, location_id):
+                raise ValueError(f"Students at {self.location.get()} must pay by bank transfer.")
         except ValueError as e:
             return show_error(self, str(e))
 
@@ -338,7 +368,8 @@ class StudentsTab(ttk.Frame):
     COLUMNS = [("id", "ID", 60), ("name", "Name", 170), ("age", "Age", 45),
                ("grade", "Grade", 120), ("location", "Location", 160),
                ("lesson", "Lesson time", 150), ("schedule", "Pays", 90),
-               ("ptype", "Payment type", 100), ("status", "Status", 120)]
+               ("ptype", "Payment type", 100), ("payment", "Payment", 150),
+               ("status", "Status", 120)]
 
     def __init__(self, app):
         super().__init__(app.notebook, padding=10)
@@ -356,14 +387,18 @@ class StudentsTab(ttk.Frame):
         self.count = ttk.Label(top, foreground="#555")
         self.count.pack(side="right")
 
+        self.banner = tk.Label(self, bg="#fde2e1", fg="#9b1c1c", anchor="w", padx=8, pady=4)
+
         self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLUMNS], show="headings",
                                  selectmode="browse")
         for key, title, width in self.COLUMNS:
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="w")
-        scroll = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        self.scroll = scroll = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.tag_configure("left", foreground="#999")
+        self.tree.tag_configure("late", background="#fde2e1", foreground="#9b1c1c")
+        self.tree.tag_configure("overdue", foreground="#b45309")
         self.tree.bind("<Double-1>", lambda e: self.edit_student())
 
         buttons = ttk.Frame(self)
@@ -381,6 +416,16 @@ class StudentsTab(ttk.Frame):
         today = date.today().isoformat()
         text = self.search.get().strip().lower()
         shown = 0
+        overdue = {r["student_id"]: r for r in db.overdue_by_student(self.app.con, payments_as_at())}
+        late = [r for r in overdue.values() if r["days_late"] > ref.LATE_PAYMENT_DAYS]
+        if late:
+            names = ", ".join(f"{r['student_name']} ({r['days_late']} days, ${r['amount_overdue']:,.2f})"
+                              for r in late)
+            self.banner.config(text=f"\u26a0  More than {ref.LATE_PAYMENT_DAYS} days late with "
+                                    f"payment: {names}")
+            self.banner.pack(fill="x", pady=(0, 8), before=self.scroll)
+        else:
+            self.banner.pack_forget()
         for s in db.list_students(self.app.con, include_left=self.show_left.get()):
             name = f"{s['first_name']} {s['last_name']}"
             if text and text not in name.lower():
@@ -394,10 +439,19 @@ class StudentsTab(ttk.Frame):
                 status = f"Starts {s['start_date']}"
             else:
                 status = "Active"
-            self.tree.insert("", "end", iid=s["student_id"], tags=("left",) if s["end_date"] else (),
+            o = overdue.get(s["student_id"])
+            if not o:
+                payment, tags = "Up to date", ()
+            elif o["days_late"] > ref.LATE_PAYMENT_DAYS:
+                payment, tags = f"\u26a0 {o['days_late']} days late (${o['amount_overdue']:,.2f})", ("late",)
+            else:
+                payment, tags = f"Overdue {o['days_late']} days (${o['amount_overdue']:,.2f})", ("overdue",)
+            if s["end_date"] and not o:
+                tags = ("left",)
+            self.tree.insert("", "end", iid=s["student_id"], tags=tags,
                              values=(s["student_id"], name, db.age_on(s["date_of_birth"], today),
                                      s["cello_grade"], s["location_name"], lesson,
-                                     s["payment_schedule"], s["payment_type"], status))
+                                     s["payment_schedule"], s["payment_type"], payment, status))
             shown += 1
         self.count.config(text=f"{shown} students")
 
@@ -559,6 +613,25 @@ class StudioApp(tk.Tk):
         self.notebook.add(self.timetable_tab, text="  Timetable  ")
         self.refresh_all()
         self.protocol("WM_DELETE_WINDOW", self.close)
+        self.after(400, self.warn_late_payers)
+
+    def warn_late_payers(self):
+        """Pop-up when the app opens if anyone is more than 2 weeks late paying."""
+        late = db.late_payers(self.con, payments_as_at())
+        if not late:
+            return
+        lines = []
+        for r in late:
+            who = f"{r['student_name']} - ${r['amount_overdue']:,.2f}, {r['days_late']} days late"
+            if r["end_date"]:
+                who += " (has left)"
+            if r["contact_phone"]:
+                who += f"\n      contact: {r['contact_name']} {r['contact_phone']}"
+            lines.append(who)
+        messagebox.showwarning(
+            "Late payments",
+            f"These students are more than {ref.LATE_PAYMENT_DAYS} days late with payment "
+            f"(as at {payments_as_at().isoformat()}):\n\n" + "\n".join(lines), parent=self)
 
     def refresh_all(self):
         self.students_tab.refresh()

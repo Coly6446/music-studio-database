@@ -15,7 +15,7 @@ Data model and two years of fake data for a cello teaching studio, structured th
 | `reports.sql` | Ten example reports |
 | `app.py` | The desktop app (Tkinter): Students and Timetable screens |
 | `reference_data.py` | Fixed settings: locations, terms, days off, drop-down choices |
-| `tests/` | Automated tests for the data layer |
+| `tests/` | Automated tests: unit, integration and data quality |
 | `studio.db` | The SQLite database (the app's single data file) |
 
 ## Run it
@@ -30,12 +30,29 @@ sqlite3 studio.db < reports.sql    # runs the reports
 
 ```bash
 python3 app.py                     # Ubuntu may first need: sudo apt install python3-tk
-python3 -m unittest discover tests # run the tests
+python3 -m unittest discover tests # run all the tests (about 5 seconds)
 ```
 
 - **Students tab:** search, add, edit, set lesson time, end enrolment.
 - **Timetable tab:** the weekly timetable as at any date, filtered by location. Add or change lesson times. Clashes are blocked, and the day's existing bookings are shown so free gaps are easy to spot.
 - **Backups:** each day the app is opened, it copies `studio.db` into `backups/`.
+- **Late payments:** warnings are worked out as at `DEMO_DATE` (14 Nov 2026, the end of the fake data). Set `DEMO_DATE = None` in `app.py` to use today's date when using real data.
+
+## Tests
+
+67 automated tests, all run with Python's built-in `unittest`:
+
+| File | Type | What it checks |
+|---|---|---|
+| `tests/test_studio_db.py` | Unit | Each data-layer function: students, timetable clashes, travel time, payment types, late payers |
+| `tests/test_integration.py` | Integration | The scripts working together: generate → export → CSV files and reports; a full data-layer flow through to balances; upgrading an older database |
+| `tests/test_data_quality.py` | Data quality | The generated data obeys every rule: no clashes, travel time, term dates, prices, the missed-lesson rule (worked out independently), payment types, the payment-outstanding tick, no active student more than 14 days late |
+
+The integration and data quality tests build the data in a temporary folder, so they never change your `studio.db`. To run the data quality checks on another database, such as a real one later:
+
+```bash
+STUDIO_CHECK_DB=path/to/studio.db python3 -m unittest tests.test_data_quality
+```
 
 ## Data model
 
@@ -56,6 +73,8 @@ python3 -m unittest discover tests # run the tests
 
 - **Pymble Ladies' College and West Ryde:** a missed lesson is free only if the student gave at least 2 hours' notice, and only for the first 2 such absences in a term. Any other missed lesson is charged.
 - **Home studio:** missed lessons are not charged.
+- **Payment types:** PLC and West Ryde students pay by bank transfer only. Home students can pay cash or bank transfer. A database trigger enforces this.
+- **Late payment:** anyone more than 14 days past a due date is flagged in the app: a pop-up when it opens, a red banner, and a Payment column on the Students tab. In the fake data, families pay on time or up to 2 weeks late, and two families who went past 2 weeks were discontinued. Discontinuing is not an app feature.
 - **Teacher sick days:** lessons are never charged.
 - **Payment schedules:**
   - *Termly:* invoiced on the first day of term for the timetabled lessons. Free lessons from the previous term are credited.
@@ -66,6 +85,6 @@ python3 -m unittest discover tests # run the tests
 
 - 50 students in total, with 42–45 enrolled in any one term. Some join and leave during both years.
 - 2025 Terms 1–4 and 2026 Terms 1–3 plus the first half of Term 4 (to 14 November 2026).
-- 3,028 lessons, 594 invoices and 606 payments, paid by bank transfer or cash.
+- 2,976 lessons, 630 invoices and 627 payments, paid by bank transfer or cash.
 - Two students miss lessons often: one forgets her lesson or her cello, and one is often sick, especially in winter.
-- A few families pay late, and some invoices are still unpaid at the end of the data.
+- A quarter of families pay up to 2 weeks late. Two were discontinued for paying more than 2 weeks late; one still owes $225.

@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS locations (
     -- Missed lessons per term that can be free. NULL = missed lessons never charged.
     free_absences_per_term INTEGER CHECK (free_absences_per_term >= 0),
     -- Notice needed for a missed lesson to count as free (0 = none needed).
-    notice_hours_required  INTEGER NOT NULL DEFAULT 0
+    notice_hours_required  INTEGER NOT NULL DEFAULT 0,
+    -- 1 = students here may pay cash; 0 = bank transfer only
+    cash_allowed           INTEGER NOT NULL DEFAULT 1 CHECK (cash_allowed IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS terms (
@@ -107,6 +109,26 @@ CREATE TABLE IF NOT EXISTS payments (
     amount       REAL NOT NULL CHECK (amount > 0),
     method       TEXT NOT NULL
 );
+
+-- Payment type rule: cash only where the location allows it.
+-- A trigger is needed because a CHECK constraint can't look at another table.
+DROP TRIGGER IF EXISTS students_payment_type_insert;
+CREATE TRIGGER students_payment_type_insert
+BEFORE INSERT ON students
+WHEN NEW.payment_type = 'Cash'
+ AND (SELECT cash_allowed FROM locations WHERE location_id = NEW.location_id) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Students at this location must pay by bank transfer');
+END;
+
+DROP TRIGGER IF EXISTS students_payment_type_update;
+CREATE TRIGGER students_payment_type_update
+BEFORE UPDATE OF payment_type, location_id ON students
+WHEN NEW.payment_type = 'Cash'
+ AND (SELECT cash_allowed FROM locations WHERE location_id = NEW.location_id) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Students at this location must pay by bank transfer');
+END;
 
 CREATE INDEX IF NOT EXISTS idx_lessons_student_date ON lessons (student_id, lesson_date);
 CREATE INDEX IF NOT EXISTS idx_timetable_weekday    ON timetable (weekday, valid_from, valid_to);

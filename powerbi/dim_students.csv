@@ -1,51 +1,51 @@
 student_id,student_name,date_of_birth,age_now,age_group,cello_grade,location_id,rate_per_hour,payment_type,payment_schedule,start_date,end_date,enrolment_status,notes
 S001,Emily Young,2010-09-04,16,Teen (13-17),AMEB Grade 4,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S002,Anika Kumar,2016-10-04,10,Child (under 13),AMEB Preliminary,PLC,105.0,Bank transfer,Monthly,2025-02-06,,Active,
+S002,Ava Kumar,2016-10-04,10,Child (under 13),AMEB Preliminary,PLC,105.0,Bank transfer,Monthly,2025-02-06,,Active,
 S003,Matilda Rossi,2010-05-18,16,Teen (13-17),AMEB Grade 5,PLC,105.0,Bank transfer,Monthly,2025-02-06,,Active,Often forgets her lesson or her cello
-S004,Harper Hughes,2008-07-25,18,Adult,AMEB Grade 6,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S005,Ava Papadopoulos,2008-08-10,18,Adult,AMEB Grade 4,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S006,Amelia Brown,2008-10-26,18,Adult,AMEB Grade 6,PLC,105.0,Bank transfer,Monthly,2025-02-06,2025-06-06,Left,Stopped mid-term: moved schools
-S007,Ivy Stewart,2015-11-19,10,Child (under 13),AMEB Grade 3,PLC,105.0,Bank transfer,Monthly,2025-02-06,,Active,
-S008,Zoe White,2009-01-07,17,Teen (13-17),AMEB Grade 6,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S009,Anika Ward,2014-05-23,12,Child (under 13),AMEB Grade 3,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S010,Olivia Clarke,2014-05-10,12,Child (under 13),Beginner,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S011,Eloise Park,2009-11-26,16,Teen (13-17),AMEB Grade 7,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S012,Harper Silva,2014-02-11,12,Child (under 13),AMEB Preliminary,PLC,105.0,Bank transfer,Termly,2025-02-06,2025-12-19,Left,Did not re-enrol for 2026
-S013,Eloise Tran,2014-10-12,12,Child (under 13),AMEB Preliminary,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S014,Audrey Kelly,2009-12-06,16,Teen (13-17),AMEB Grade 3,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S015,Ava Kelly,2008-04-18,18,Adult,AMEB Grade 5,PLC,105.0,Bank transfer,Termly,2025-02-06,2026-07-03,Left,Quit at end of Term 2 2026
-S016,Evie Adams,2008-08-12,18,Adult,AMEB Grade 6,PLC,105.0,Cash,Termly,2025-02-06,,Active,
-S017,Lily Huang,2015-04-11,11,Child (under 13),AMEB Grade 1,PLC,105.0,Bank transfer,Termly,2025-02-06,2026-09-25,Left,Quit at end of Term 3 2026
-S018,Chloe Le,2013-08-06,13,Teen (13-17),AMEB Grade 3,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
-S019,Zoe Harris,2019-11-05,7,Child (under 13),AMEB Preliminary,WR,52.0,Bank transfer,Monthly,2025-02-06,,Active,
-S020,Sara Walker,2013-04-27,13,Teen (13-17),AMEB Grade 4,WR,52.0,Bank transfer,Monthly,2025-02-06,,Active,
-S021,Nathan Harris,2019-08-22,7,Child (under 13),Beginner,WR,52.0,Cash,Termly,2025-02-06,,Active,"Often sick, especially in winter"
-S022,Ming Green,2010-01-25,16,Teen (13-17),AMEB Grade 4,WR,52.0,Bank transfer,Monthly,2025-02-06,,Active,
-S023,Jun Thompson,2011-01-25,15,Teen (13-17),AMEB Grade 4,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
-S024,Ivy O'Brien,2011-09-26,15,Teen (13-17),AMEB Grade 4,WR,52.0,Cash,Termly,2025-02-06,,Active,
-S025,Samuel Brown,2016-05-26,10,Child (under 13),AMEB Preliminary,WR,52.0,Cash,Monthly,2025-02-06,2025-08-13,Left,Stopped mid-term: too busy with sport
-S026,Hugo King,2016-03-23,10,Child (under 13),AMEB Grade 1,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
-S027,Felix Murray,2012-09-20,14,Teen (13-17),AMEB Grade 3,WR,52.0,Cash,Termly,2025-02-06,,Active,
-S028,Ivy Harris,2013-11-27,12,Child (under 13),AMEB Grade 1,WR,52.0,Bank transfer,Monthly,2025-02-06,2026-09-25,Left,Quit at end of Term 3 2026
-S029,Aanya Brown,2015-05-03,11,Child (under 13),AMEB Grade 3,WR,52.0,Bank transfer,Monthly,2025-02-06,,Active,
-S030,Liam Harris,2018-09-23,8,Child (under 13),Beginner,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S031,Ryan Bennett,2008-01-09,18,Adult,AMEB Grade 6,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S032,Jacob Hughes,2010-07-17,16,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S033,Oliver Harris,2018-05-14,8,Child (under 13),AMEB Grade 1,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S034,Zoe Cooper,2011-01-09,15,Teen (13-17),AMEB Grade 4,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S035,Noah Stewart,2014-09-25,12,Child (under 13),AMEB Grade 1,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S036,Clara Young,2008-12-26,17,Teen (13-17),AMEB Grade 5,HOME,100.0,Cash,Per lesson,2025-02-06,2025-12-19,Left,Did not re-enrol for 2026
-S037,Leila Kumar,2010-09-19,16,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Per lesson,2025-02-06,,Active,
-S038,Nathan O'Brien,2010-01-21,16,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S039,Sara Singh,2011-05-08,15,Teen (13-17),AMEB Grade 4,HOME,100.0,Cash,Per lesson,2025-02-06,2026-07-03,Left,Quit at end of Term 2 2026
-S040,Karen Brown,1991-05-21,35,Adult,AMEB Grade 1,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
-S041,David Clarke,1982-09-10,44,Adult,AMEB Grade 4,HOME,100.0,Bank transfer,Monthly,2025-02-06,,Active,
-S042,Michael Murray,1996-08-09,30,Adult,AMEB Grade 3,HOME,100.0,Cash,Termly,2025-02-06,,Active,
-S043,Leo Huang,2015-08-16,11,Child (under 13),AMEB Grade 1,HOME,100.0,Cash,Termly,2025-06-15,,Active,Joined mid-term
-S044,Jack Sato,2014-04-23,12,Child (under 13),AMEB Grade 2,WR,52.0,Cash,Termly,2025-08-12,,Active,Joined mid-term
-S045,Alice Kumar,2013-01-09,13,Teen (13-17),AMEB Grade 2,PLC,105.0,Bank transfer,Termly,2026-02-02,,Active,
-S046,Charlotte Choi,2009-01-24,17,Teen (13-17),AMEB Grade 4,PLC,105.0,Bank transfer,Termly,2026-02-02,,Active,
-S047,Hana Shah,2014-05-10,12,Child (under 13),AMEB Grade 2,HOME,100.0,Bank transfer,Termly,2026-02-02,,Active,
-S048,Chloe Wright,2015-08-18,11,Child (under 13),AMEB Grade 3,PLC,105.0,Cash,Termly,2026-04-22,,Active,Joined start of Term 2 2026
-S049,Emily Evans,2015-05-26,11,Child (under 13),AMEB Grade 2,WR,52.0,Cash,Termly,2026-04-22,,Active,Joined start of Term 2 2026
-S050,Ethan Huang,2017-04-03,9,Child (under 13),AMEB Preliminary,HOME,100.0,Bank transfer,Termly,2026-08-07,,Active,Joined mid-term
+S004,Mia Patel,2013-08-22,13,Teen (13-17),AMEB Grade 3,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S005,Lucy Wilson,2012-12-15,13,Teen (13-17),AMEB Preliminary,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S006,Jia Shah,2016-11-03,10,Child (under 13),AMEB Preliminary,PLC,105.0,Bank transfer,Monthly,2025-02-06,2025-05-31,Left,Stopped mid-term: moved schools
+S007,Mia Taylor,2012-01-24,14,Teen (13-17),AMEB Grade 1,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S008,Zoe White,2009-01-07,17,Teen (13-17),AMEB Grade 5,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S009,Zoe O'Brien,2010-07-28,16,Teen (13-17),AMEB Grade 2,PLC,105.0,Bank transfer,Termly,2025-02-06,2025-08-19,Left,Discontinued: payment more than 2 weeks late
+S010,Evie Carter,2016-08-27,10,Child (under 13),AMEB Preliminary,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S011,Emily Harris,2008-12-02,17,Teen (13-17),AMEB Grade 7,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S012,Sophie Singh,2013-08-06,13,Teen (13-17),AMEB Grade 2,PLC,105.0,Bank transfer,Termly,2025-02-06,2025-12-19,Left,Did not re-enrol for 2026
+S013,Eloise Wang,2015-03-21,11,Child (under 13),AMEB Grade 2,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S014,Yuna Reid,2009-05-03,17,Teen (13-17),AMEB Grade 4,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S015,Harper Huang,2014-09-10,12,Child (under 13),AMEB Grade 1,PLC,105.0,Bank transfer,Monthly,2025-02-06,2026-07-03,Left,Quit at end of Term 2 2026
+S016,Evie Bennett,2011-11-08,15,Teen (13-17),AMEB Grade 1,PLC,105.0,Bank transfer,Termly,2025-02-06,,Active,
+S017,Lily Wang,2016-04-23,10,Child (under 13),AMEB Grade 1,PLC,105.0,Bank transfer,Termly,2025-02-06,2026-09-25,Left,Quit at end of Term 3 2026
+S018,Sophie Ito,2013-08-20,13,Teen (13-17),AMEB Grade 1,PLC,105.0,Bank transfer,Monthly,2025-02-06,,Active,
+S019,Georgia Adams,2012-11-11,14,Teen (13-17),AMEB Grade 4,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
+S020,Charlotte Young,2010-08-26,16,Teen (13-17),AMEB Grade 3,WR,52.0,Bank transfer,Monthly,2025-02-06,,Active,
+S021,Sara Walker,2013-04-01,13,Teen (13-17),AMEB Grade 3,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,"Often sick, especially in winter"
+S022,Isla Liu,2012-11-19,13,Teen (13-17),AMEB Grade 3,WR,52.0,Bank transfer,Monthly,2025-02-06,,Active,
+S023,Ming Green,2010-03-05,16,Teen (13-17),AMEB Grade 6,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
+S024,Anika Patel,2016-04-09,10,Child (under 13),AMEB Preliminary,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
+S025,Samuel Bennett,2010-08-17,16,Teen (13-17),AMEB Grade 2,WR,52.0,Bank transfer,Monthly,2025-02-06,2025-08-11,Left,Stopped mid-term: too busy with sport
+S026,Felix Adams,2012-03-14,14,Teen (13-17),AMEB Grade 3,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
+S027,Jun Martin,2017-06-05,9,Child (under 13),AMEB Grade 1,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
+S028,Zoe Gupta,2011-07-11,15,Teen (13-17),AMEB Grade 3,WR,52.0,Bank transfer,Termly,2025-02-06,2026-09-25,Left,Quit at end of Term 3 2026
+S029,Aiden Chen,2013-09-03,13,Teen (13-17),AMEB Grade 1,WR,52.0,Bank transfer,Termly,2025-02-06,,Active,
+S030,Ming Harris,2012-11-27,13,Teen (13-17),AMEB Grade 4,HOME,100.0,Cash,Per lesson,2025-02-06,,Active,
+S031,Aanya Brown,2014-05-03,12,Child (under 13),AMEB Grade 3,HOME,100.0,Bank transfer,Termly,2025-02-06,2026-11-10,Left,Discontinued: payment more than 2 weeks late
+S032,Liam Harris,2018-09-23,8,Child (under 13),Beginner,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S033,Ryan Bennett,2008-01-09,18,Adult,AMEB Grade 6,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S034,Jacob Hughes,2010-07-17,16,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S035,Oliver Harris,2018-05-14,8,Child (under 13),AMEB Grade 1,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S036,Zoe Cooper,2011-01-09,15,Teen (13-17),AMEB Grade 4,HOME,100.0,Bank transfer,Termly,2025-02-06,2025-12-19,Left,Did not re-enrol for 2026
+S037,Noah Stewart,2014-09-25,12,Child (under 13),AMEB Grade 1,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S038,Clara Young,2008-12-26,17,Teen (13-17),AMEB Grade 5,HOME,100.0,Cash,Per lesson,2025-02-06,,Active,
+S039,Leila Kumar,2010-09-19,16,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Per lesson,2025-02-06,2026-07-03,Left,Quit at end of Term 2 2026
+S040,David Park,1999-09-22,27,Adult,AMEB Grade 4,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S041,Helen Stewart,1984-05-08,42,Adult,Beginner,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S042,Michael Adams,1996-03-11,30,Adult,AMEB Grade 3,HOME,100.0,Bank transfer,Termly,2025-02-06,,Active,
+S043,James Morris,2011-08-15,15,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Per lesson,2025-05-27,,Active,Joined mid-term
+S044,Ethan Le,2016-02-19,10,Child (under 13),AMEB Grade 3,WR,52.0,Bank transfer,Termly,2025-09-06,,Active,Joined mid-term
+S045,Chloe Huang,2014-08-16,12,Child (under 13),AMEB Grade 1,PLC,105.0,Bank transfer,Termly,2026-02-02,,Active,
+S046,Mei Zhang,2011-01-11,15,Teen (13-17),AMEB Grade 3,PLC,105.0,Bank transfer,Termly,2026-02-02,,Active,
+S047,Noah Pham,2013-10-03,13,Teen (13-17),AMEB Grade 5,HOME,100.0,Bank transfer,Termly,2026-02-02,,Active,
+S048,Ella Turner,2013-06-26,13,Teen (13-17),AMEB Grade 2,PLC,105.0,Bank transfer,Monthly,2026-04-22,,Active,Joined start of Term 2 2026
+S049,Isla Lee,2013-10-25,13,Teen (13-17),AMEB Grade 3,WR,52.0,Bank transfer,Termly,2026-04-22,,Active,Joined start of Term 2 2026
+S050,Ethan Kelly,2013-09-22,13,Teen (13-17),AMEB Grade 2,HOME,100.0,Bank transfer,Termly,2026-08-22,,Active,Joined mid-term

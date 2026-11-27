@@ -10,7 +10,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from reference_data import MIN_TRAVEL_MINUTES
+from reference_data import LATE_PAYMENT_DAYS, MIN_TRAVEL_MINUTES, PAYMENT_TYPES
 
 SCHEMA = Path(__file__).parent / "schema.sql"
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -25,6 +25,13 @@ def connect(db_path):
 
 
 def create_schema(con):
+    """Create any missing tables, views and triggers. Also upgrades older
+    databases: columns added in later versions are added here first."""
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "locations" in tables:
+        cols = [r[1] for r in con.execute("PRAGMA table_info(locations)")]
+        if "cash_allowed" not in cols:
+            con.execute("ALTER TABLE locations ADD COLUMN cash_allowed INTEGER NOT NULL DEFAULT 1")
     con.executescript(SCHEMA.read_text())
 
 
@@ -98,6 +105,13 @@ def list_students(con, include_left=True):
     if not include_left:
         sql += " WHERE s.end_date IS NULL"
     return con.execute(sql + " ORDER BY s.last_name, s.first_name").fetchall()
+
+
+def allowed_payment_types(con, location_id):
+    """Payment types a student at this location may use."""
+    row = con.execute("SELECT cash_allowed FROM locations WHERE location_id = ?",
+                      (location_id,)).fetchone()
+    return PAYMENT_TYPES if row and row[0] else ["Bank transfer"]
 
 
 def list_locations(con):
@@ -299,3 +313,31 @@ def amount_overdue(con, student_id, on_date):
         FROM invoices i
         WHERE i.student_id = ? AND i.due_date < ?""", (student_id, d, d, student_id, d)).fetchone()
     return round(row[0], 2)
+
+
+def overdue_by_student(con, on_date):
+    """Every student with money past its due date on on_date, most overdue first.
+    days_late counts from the oldest unpaid due date. Students who have left
+    are included, because they may still owe money."""
+    d = iso(on_date)
+    return con.execute("""
+        WITH paid AS (
+            SELECT invoice_id, SUM(amount) AS paid
+            FROM payments WHERE payment_date <= ?
+            GROUP BY invoice_id)
+        SELECT s.student_id, s.first_name || ' ' || s.last_name AS student_name,
+               s.end_date, s.contact_name, s.contact_phone,
+               ROUND(SUM(i.amount - COALESCE(p.paid, 0)), 2)            AS amount_overdue,
+               MIN(i.due_date)                                          AS oldest_due_date,
+               CAST(julianday(?) - julianday(MIN(i.due_date)) AS INTEGER) AS days_late
+        FROM invoices i
+        JOIN students s ON s.student_id = i.student_id
+        LEFT JOIN paid p ON p.invoice_id = i.invoice_id
+        WHERE i.due_date < ? AND i.amount - COALESCE(p.paid, 0) > 0.005
+        GROUP BY s.student_id
+        ORDER BY days_late DESC""", (d, d, d)).fetchall()
+
+
+def late_payers(con, on_date, min_days=LATE_PAYMENT_DAYS):
+    """Students more than min_days past a due date (the warning list)."""
+    return [r for r in overdue_by_student(con, on_date) if r["days_late"] > min_days]

@@ -100,3 +100,27 @@ SELECT lesson_date, COUNT(*) AS lessons_cancelled, ROUND(SUM(price), 2) AS incom
 FROM lessons
 WHERE status = 'teacher_cancelled'
 GROUP BY lesson_date;
+
+-- 11. Late payment warning: more than 14 days past a due date (as at 2026-11-14)
+WITH paid AS (SELECT invoice_id, SUM(amount) AS paid FROM payments
+              WHERE payment_date <= '2026-11-14' GROUP BY invoice_id)
+SELECT s.student_id, s.first_name || ' ' || s.last_name AS student,
+       COALESCE(s.end_date, 'active') AS enrolment,
+       ROUND(SUM(i.amount - COALESCE(p.paid, 0)), 2) AS overdue,
+       CAST(julianday('2026-11-14') - julianday(MIN(i.due_date)) AS INTEGER) AS days_late
+FROM invoices i
+JOIN students s ON s.student_id = i.student_id
+LEFT JOIN paid p ON p.invoice_id = i.invoice_id
+WHERE i.due_date < '2026-11-14' AND i.amount - COALESCE(p.paid, 0) > 0.005
+GROUP BY s.student_id
+HAVING days_late > 14;
+
+-- 12. Students discontinued for late payment
+SELECT student_id, first_name || ' ' || last_name AS student, location_id, end_date
+FROM students
+WHERE notes LIKE 'Discontinued%';
+
+-- 13. Payment types by location (cash only at home)
+SELECT location_id, payment_type, COUNT(*) AS students
+FROM students
+GROUP BY location_id, payment_type;

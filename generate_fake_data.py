@@ -10,6 +10,7 @@ Period: 2025 Terms 1-4 and 2026 Terms 1-3 plus the first half of Term 4.
 Run:  python3 generate_fake_data.py
 """
 
+import os
 import random
 from datetime import date, time, timedelta
 from pathlib import Path
@@ -19,11 +20,13 @@ import studio_db as db
 SEED = 7
 random.seed(SEED)
 HERE = Path(__file__).parent
-DB_PATH = HERE / "studio.db"
+# Tests set STUDIO_DB to build into a temporary file instead of the real database
+DB_PATH = Path(os.environ.get("STUDIO_DB", HERE / "studio.db"))
 DATA_END = date(2026, 11, 14)      # halfway through Term 4 2026 (end of week 5)
 
 # ====================================================================== setup
-from reference_data import LOCATIONS, TERMS, DAYS_OFF, GRADES
+import reference_data
+from reference_data import TERMS, GRADES, LATE_PAYMENT_DAYS
 
 # Weekly teaching windows: weekday (0 = Mon), start, end
 WINDOWS = {
@@ -121,12 +124,12 @@ def make_plan(loc, start, end=None, end_note=None, adult=False, **extra):
         schedule = random.choices(["Termly", "Monthly"], [80, 20])[0]
     if end and end_note and "mid-term" in end_note:
         schedule = "Monthly"                     # termly fees don't suit mid-term leavers
-    if schedule == "Per lesson":
+    if loc != "HOME":
+        ptype = "Bank transfer"                  # PLC and West Ryde: bank transfer only
+    elif schedule == "Per lesson":
         ptype = random.choices(["Cash", "Bank transfer"], [70, 30])[0]
-    elif loc == "WR":
-        ptype = random.choices(["Bank transfer", "Cash"], [70, 30])[0]
     else:
-        ptype = random.choices(["Bank transfer", "Cash"], [88, 12])[0]
+        ptype = random.choices(["Bank transfer", "Cash"], [85, 15])[0]
 
     contact = f"{first} {last}" if adult else f"{random.choice(PARENTS)} {last}"
     plan = dict(
@@ -137,7 +140,8 @@ def make_plan(loc, start, end=None, end_note=None, adult=False, **extra):
               f"{random.randint(1, 99)}@example.com",
         phone=f"04{random.randint(10, 99)} {random.randint(100, 999)} {random.randint(100, 999)}",
         absence_rate=random.uniform(0.02, 0.07),
-        payer=random.choices(["prompt", "slow", "chronic"], [70, 22, 8])[0],
+        # prompt = pays by the due date; slow = pays up to 2 weeks after it
+        payer=random.choices(["prompt", "slow"], [75, 25])[0],
         notes=None, reason_weights=None, winter_sick=False,
     )
     plan.update(extra)
@@ -157,8 +161,12 @@ plans[2].update(absence_rate=0.30, payer="slow",
 plans[20].update(absence_rate=0.22, winter_sick=True,
                  notes="Often sick, especially in winter",
                  reason_weights={"Sick": 85, "Doctor's appointment": 15})
-plans[30].update(payer="chronic")
-plans[8].update(payer="chronic")
+# Two families who stop paying. More than 2 weeks late means the teacher
+# discontinues lessons (done here in the data only, not as an app feature).
+plans[8].update(payer="slow", schedule="Termly", stop_paying_from=date(2025, 7, 1),
+                pays_after_discontinued=True)
+plans[30].update(payer="slow", schedule="Termly", stop_paying_from=date(2026, 10, 1),
+                 pays_after_discontinued=False)
 
 # 2025 leavers: two mid-term, two at the end of the year
 plans[5].update(end=mid_term(2025, 2), end_note="Stopped mid-term: moved schools", schedule="Monthly")
@@ -185,16 +193,14 @@ assert len(plans) == 50
 
 # Six continuing students change their lesson slot (and some get longer lessons) in 2026
 SLOT_CHANGES = [p for p in plans[:42] if p["end"] is None
-                and p not in (plans[2], plans[20])][:6]
+                and p not in (plans[2], plans[20], plans[8], plans[30])][:6]
 
 # ============================================================ build database
 if DB_PATH.exists():
     DB_PATH.unlink()
 con = db.connect(DB_PATH)
 db.create_schema(con)
-con.executemany("INSERT INTO locations VALUES (?,?,?,?,?)", LOCATIONS)
-con.executemany("INSERT INTO terms VALUES (?,?,?,?)", TERMS)
-con.executemany("INSERT INTO days_off VALUES (?,?)", DAYS_OFF)
+reference_data.load_into(con)
 
 
 def find_free_slot(loc, minutes, from_date, ignore_student=None):
@@ -238,21 +244,33 @@ def schedule_payment(invoice_id, sid, issue, amount):
     p = plan_by_id[sid]
     if amount <= 0:
         return
-    if p["payer"] == "prompt":
-        parts = [(random.randint(0, 10), amount)]
-    elif p["payer"] == "slow":
-        parts = [(random.randint(15, 40), amount)]
-    else:
-        first = random.randint(35, 80)
-        if random.random() < 0.4:
-            half = round(amount / 2, 2)
-            parts = [(first, half), (first + random.randint(14, 40), round(amount - half, 2))]
-        else:
-            parts = [(first, amount)]
-    for days, amt in parts:
-        pay_day = issue + timedelta(days=days)
+    # Invoices are due 14 days after issue. Slow payers are at most 2 weeks late.
+    days = random.randint(0, 13) if p["payer"] == "prompt" else random.randint(15, 14 + LATE_PAYMENT_DAYS)
+    pay_day = issue + timedelta(days=days)
+    if pay_day <= DATA_END:
+        db.record_payment(con, invoice_id, pay_day, amount, p["ptype"])
+
+
+def discontinue(p, d, invoice_id):
+    """The family is now more than 2 weeks late: lessons stop. The unpaid term
+    invoice is reduced to the lessons actually taught."""
+    last = d - timedelta(days=1)
+    db.end_enrolment(con, p["sid"], last, "Discontinued: payment more than 2 weeks late")
+    p["end"] = last
+    inv = con.execute("SELECT * FROM invoices WHERE invoice_id = ?", (invoice_id,)).fetchone()
+    y, t = map(int, inv["period"].replace(" T", " ").split())
+    taught = con.execute("SELECT COALESCE(SUM(price), 0), COUNT(*) FROM lesson_charges "
+                         "WHERE student_id = ? AND year = ? AND term = ? AND is_charged = 1",
+                         (p["sid"], y, t)).fetchone()
+    credit = term_credit(p["sid"], y, t)[0]
+    new_amount = round(max(taught[0] - credit, 0), 2)
+    con.execute("UPDATE invoices SET amount = ?, description = description || ? WHERE invoice_id = ?",
+                (new_amount, f". Reduced to {taught[1]} lessons taught: lessons stopped "
+                             f"after {last.isoformat()}", invoice_id))
+    if p["pays_after_discontinued"]:
+        pay_day = d + timedelta(days=random.randint(10, 30))
         if pay_day <= DATA_END:
-            db.record_payment(con, invoice_id, pay_day, amt, p["ptype"])
+            db.record_payment(con, invoice_id, pay_day, new_amount, p["ptype"])
 
 
 def lesson_is_charged(lesson_id):
@@ -274,11 +292,17 @@ def term_credit(sid, y, t):
 
 # ============================================================ run the app
 absences_this_term = {}        # (sid, year, term) -> list of reasons already used
-pending_per_lesson = {}        # sid -> invoice ids not yet paid (per-lesson payers)
+to_discontinue = {}            # sid -> (date lessons stop, unpaid invoice id)
 d = T1_25 - timedelta(days=1)
 while d < DATA_END:
     d += timedelta(days=1)
     term = db.term_for(con, d)
+
+    # ---- a family is now more than 2 weeks late: the teacher stops their lessons
+    for sid, (when, inv) in list(to_discontinue.items()):
+        if d == when:
+            discontinue(plan_by_id[sid], d, inv)
+            del to_discontinue[sid]
 
     # ---- termly invoices: sent on the first day of term (or a new student's first day)
     if term:
@@ -296,9 +320,14 @@ while d < DATA_END:
             desc = f"Term fees {y} T{t}: {len(lessons)} lessons"
             if credit:
                 desc += f", less ${credit:.2f} credit for {n_credit} free lesson(s) in {prev}"
+            due = d + timedelta(days=14)
             inv = db.create_invoice(con, f"INV-{y}T{t}-{p['sid']}", p["sid"], d,
-                                    d + timedelta(days=14), f"{y} T{t}", fees - credit, desc)
-            schedule_payment(inv, p["sid"], d, round(max(fees - credit, 0), 2))
+                                    due, f"{y} T{t}", fees - credit, desc)
+            if p.get("stop_paying_from") and d >= p["stop_paying_from"]:
+                # never paid on time: more than 2 weeks late on this day
+                to_discontinue[p["sid"]] = (due + timedelta(days=LATE_PAYMENT_DAYS + 1), inv)
+            else:
+                schedule_payment(inv, p["sid"], d, round(max(fees - credit, 0), 2))
 
     # ---- a teaching day: open the app and go through today's students
     day_off = db.is_day_off(con, d)
@@ -334,24 +363,18 @@ while d < DATA_END:
                 lesson_id = db.record_lesson(con, slot, d, "attended",
                                              payment_outstanding=owing, recorded_at=entered)
 
-            # Per-lesson payers: pay unpaid lessons when they turn up, invoice today's lesson
-            if p["schedule"] == "Per lesson":
+            # Per-lesson payers: usually pay on the day; otherwise within 10 days
+            if p["schedule"] == "Per lesson" and lesson_is_charged(lesson_id):
                 status = con.execute("SELECT status FROM lessons WHERE lesson_id = ?",
                                      (lesson_id,)).fetchone()[0]
-                if status == "attended":
-                    for inv in pending_per_lesson.pop(sid, []):
-                        bal = con.execute("SELECT balance FROM invoice_status WHERE invoice_id = ?",
-                                          (inv,)).fetchone()[0]
-                        db.record_payment(con, inv, d, bal, p["ptype"])
-                if lesson_is_charged(lesson_id):
-                    inv = db.create_invoice(con, f"INV-{d.isoformat()}-{sid}", sid, d, d,
-                                            d.isoformat(), slot["rate_per_hour"] * slot["minutes"] / 60,
-                                            f"Lesson {d.isoformat()} ({status})")
-                    if status == "attended" and random.random() < (0.93 if p["payer"] == "prompt" else 0.7):
-                        db.record_payment(con, inv, d, slot["rate_per_hour"] * slot["minutes"] / 60,
-                                          p["ptype"])
-                    else:
-                        pending_per_lesson.setdefault(sid, []).append(inv)
+                price = round(slot["rate_per_hour"] * slot["minutes"] / 60, 2)
+                inv = db.create_invoice(con, f"INV-{d.isoformat()}-{sid}", sid, d, d,
+                                        d.isoformat(), price, f"Lesson {d.isoformat()} ({status})")
+                on_the_day = status == "attended" and random.random() < (
+                    0.93 if p["payer"] == "prompt" else 0.75)
+                pay_day = d if on_the_day else d + timedelta(days=random.randint(1, 10))
+                if pay_day <= DATA_END:
+                    db.record_payment(con, inv, pay_day, price, p["ptype"])
 
     # ---- monthly invoices: sent on the last day of the month
     if (d + timedelta(days=1)).day == 1:
