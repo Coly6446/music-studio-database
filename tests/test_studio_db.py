@@ -127,6 +127,23 @@ class TimetableTests(unittest.TestCase):
         self.assertEqual(names, ["Ben Student", "Amy Student"])        # sorted by time
         self.assertEqual(db.timetable_on(self.con, "2026-01-01"), [])  # before slots start
 
+    def test_travel_gap_between_locations(self):
+        enrol(self.con, first="Wendy", loc="WR")
+        # Amy: Mon 9:00-9:45 at PLC. West Ryde needs 60 minutes either side.
+        clash = db.find_clash(self.con, 0, "10:30", 30, "2026-02-02", location_id="WR")
+        self.assertEqual((clash["reason"], clash["gap"]), ("travel", 45))
+        self.assertIsNone(db.find_clash(self.con, 0, "10:45", 30, "2026-02-02", location_id="WR"))
+        self.assertIsNone(db.find_clash(self.con, 0, "07:30", 30, "2026-02-02", location_id="WR"))
+        self.assertEqual(db.find_clash(self.con, 0, "07:45", 30, "2026-02-02",
+                                       location_id="WR")["reason"], "travel")
+
+    def test_same_location_back_to_back_is_fine(self):
+        self.assertIsNone(db.find_clash(self.con, 0, "09:45", 30, "2026-02-02", location_id="PLC"))
+
+    def test_overlap_reported_before_travel(self):
+        clash = db.find_clash(self.con, 0, "09:30", 30, "2026-02-02", location_id="WR")
+        self.assertEqual(clash["reason"], "overlap")
+
     def test_slots_on_a_day(self):
         self.assertEqual(len(db.slots_on(self.con, "2026-02-09")), 1)   # a Monday
         self.assertEqual(len(db.slots_on(self.con, "2026-02-10")), 0)   # a Tuesday

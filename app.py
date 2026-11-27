@@ -309,11 +309,17 @@ class SlotForm(Dialog):
 
         weekday, minutes = DAY_NAMES.index(self.day.get()), int(self.minutes.get())
         clash = db.find_clash(self.app.con, weekday, self.time.get(), minutes, start,
-                              ignore_student=s["student_id"])
+                              ignore_student=s["student_id"], location_id=s["location_id"])
         if clash:
-            return show_error(self, f"That clashes with {clash['student_name']}: "
-                                    f"{DAY_NAMES[clash['weekday']]} {clash['start_time']}-"
-                                    f"{end_time(clash['start_time'], clash['minutes'])}.")
+            other = (f"{clash['student_name']} ({clash['location_id']}): "
+                     f"{DAY_NAMES[clash['weekday']]} {clash['start_time']}-"
+                     f"{end_time(clash['start_time'], clash['minutes'])}")
+            if clash["reason"] == "travel":
+                return show_error(self, f"Not enough travel time. You need at least "
+                                        f"{db.MIN_TRAVEL_MINUTES} minutes between lessons at "
+                                        f"different locations, but this is only "
+                                        f"{clash['gap']} minutes from {other}.")
+            return show_error(self, f"That clashes with {other}.")
         try:
             if db.current_slot(self.app.con, s["student_id"]):
                 db.change_slot(self.app.con, s["student_id"], weekday, self.time.get(), minutes, start)

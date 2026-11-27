@@ -10,6 +10,8 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from reference_data import MIN_TRAVEL_MINUTES
+
 SCHEMA = Path(__file__).parent / "schema.sql"
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -119,13 +121,20 @@ def end_enrolment(con, student_id, end_date, note=None):
 
 
 # ---------------------------------------------------------------- timetable
-def find_clash(con, weekday, start_time, minutes, valid_from, valid_to=None, ignore_student=None):
-    """Return the first slot (with the student's name) that overlaps this time on
-    any shared date, or None if the time is free."""
+def find_clash(con, weekday, start_time, minutes, valid_from, valid_to=None,
+               ignore_student=None, location_id=None):
+    """Check a proposed lesson time against the timetable.
+
+    Returns None if the time is fine, otherwise a dict describing the first
+    problem slot, with a 'reason' key:
+      'overlap' - the times overlap (any location: the teacher can't be in two places)
+      'travel'  - a lesson at a different location is less than MIN_TRAVEL_MINUTES
+                  before or after, so there isn't time to travel
+    """
     start = _mins(start_time)
     end = start + minutes
     rows = con.execute("""
-        SELECT t.*, s.first_name || ' ' || s.last_name AS student_name
+        SELECT t.*, s.location_id, s.first_name || ' ' || s.last_name AS student_name
         FROM timetable t JOIN students s ON s.student_id = t.student_id
         WHERE t.weekday = ?
           AND (t.valid_to IS NULL OR t.valid_to >= ?)
@@ -134,18 +143,23 @@ def find_clash(con, weekday, start_time, minutes, valid_from, valid_to=None, ign
         ORDER BY t.start_time""",
         (weekday, iso(valid_from), iso(valid_to), iso(valid_to), ignore_student, ignore_student))
     for r in rows:
-        s = _mins(r["start_time"])
-        if start < s + r["minutes"] and s < end:
-            return r
+        other_start = _mins(r["start_time"])
+        other_end = other_start + r["minutes"]
+        if start < other_end and other_start < end:
+            return dict(r, reason="overlap")
+        if location_id and r["location_id"] != location_id:
+            gap = start - other_end if other_end <= start else other_start - end
+            if gap < MIN_TRAVEL_MINUTES:
+                return dict(r, reason="travel", gap=gap)
     return None
 
 
 def slot_is_free(con, location_id, weekday, start_time, minutes, valid_from, valid_to=None,
                  ignore_student=None):
-    """True if no other student's slot overlaps this time on any shared date.
-    (The teacher can only be in one place, so all locations are checked.)"""
+    """True if the time doesn't overlap another lesson and leaves enough
+    travel time from lessons at other locations."""
     return find_clash(con, weekday, start_time, minutes, valid_from, valid_to,
-                      ignore_student) is None
+                      ignore_student, location_id) is None
 
 
 def add_slot(con, student_id, weekday, start_time, minutes, valid_from):

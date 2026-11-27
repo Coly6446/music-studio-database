@@ -31,6 +31,9 @@ PAYMENT_TYPES = ["Bank transfer", "Cash"]
 PAYMENT_SCHEDULES = ["Termly", "Monthly", "Per lesson"]
 LESSON_LENGTHS = [30, 45, 60]
 
+# Minimum gap between lessons at different locations (travel time), in minutes
+MIN_TRAVEL_MINUTES = 60
+
 
 def load_into(con):
     """Fill a brand-new database with the fixed settings (safe to run twice)."""
