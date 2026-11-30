@@ -142,6 +142,7 @@ From testing the app:
 
 - **Notice period settings:** let the teacher set the notice required (currently fixed at 2 hours) for each location.
 - **Customisable payment schedules:** schedules are currently fixed as termly, monthly or per lesson. The teacher should be able to add others, such as weekly.
+- **Customisable locations:** locations are currently fixed as PLC, West Ryde and the home studio. The teacher should be able to add and edit their own, each with its rate, free missed lessons, notice period and allowed payment methods.
 - **Customisable grades:** add higher grades and a "For leisure" option, and let the teacher edit the grade list, for example for Suzuki or another method.
 - **Timetable display:** the timetable works, but its layout could be clearer, for example a week grid with a column per day.
 
