@@ -489,3 +489,76 @@ def lesson_history(con, student_id, year=None, term=None):
         sql += " AND lc.term = ?"
         args.append(term)
     return con.execute(sql + " ORDER BY lc.lesson_date DESC", args).fetchall()
+
+
+# ---------------------------------------------------------------- Payments screen
+def invoices_as_at(con, on_date, unpaid_only=False, search=None):
+    """Invoices issued by on_date, with what had been paid by then.
+    Unpaid first, most overdue first. days_past_due is negative before the due date."""
+    d = iso(on_date)
+    sql = """
+        WITH paid AS (
+            SELECT invoice_id, SUM(amount) AS paid, MAX(payment_date) AS last_paid
+            FROM payments WHERE payment_date <= ? GROUP BY invoice_id)
+        SELECT i.*, s.first_name || ' ' || s.last_name AS student_name, s.location_id,
+               s.payment_type, s.end_date,
+               COALESCE(p.paid, 0)                                   AS paid,
+               ROUND(i.amount - COALESCE(p.paid, 0), 2)              AS balance,
+               p.last_paid,
+               CAST(julianday(?) - julianday(i.due_date) AS INTEGER) AS days_past_due
+        FROM invoices i
+        JOIN students s ON s.student_id = i.student_id
+        LEFT JOIN paid p ON p.invoice_id = i.invoice_id
+        WHERE i.issue_date <= ?"""
+    args = [d, d, d]
+    if unpaid_only:
+        sql += " AND i.amount - COALESCE(p.paid, 0) > 0.005"
+    if search:
+        sql += " AND (s.first_name || ' ' || s.last_name LIKE ? OR i.invoice_id LIKE ?)"
+        args += [f"%{search}%", f"%{search}%"]
+    sql += """ ORDER BY (i.amount - COALESCE(p.paid, 0) > 0.005) DESC,
+                        CASE WHEN i.amount - COALESCE(p.paid, 0) > 0.005 THEN i.due_date END,
+                        i.issue_date DESC, s.last_name"""
+    return con.execute(sql, args).fetchall()
+
+
+def payments_for_invoice(con, invoice_id):
+    return con.execute("SELECT * FROM payments WHERE invoice_id = ? ORDER BY payment_date, payment_id",
+                       (invoice_id,)).fetchall()
+
+
+def add_payment(con, invoice_id, payment_date, amount, method):
+    """Record a payment after checking it makes sense. Raises ValueError if not."""
+    inv = con.execute("SELECT * FROM invoice_status WHERE invoice_id = ?", (invoice_id,)).fetchone()
+    if not inv:
+        raise ValueError(f"No invoice {invoice_id}")
+    try:
+        amount = round(float(amount), 2)
+    except (TypeError, ValueError):
+        raise ValueError("Amount must be a number, e.g. 52.50")
+    if amount <= 0:
+        raise ValueError("Amount must be more than $0.")
+    if amount > inv["balance"] + 0.005:
+        raise ValueError(f"That's more than the ${inv['balance']:,.2f} still owing on this invoice.")
+    d = iso(payment_date)
+    if d < inv["issue_date"]:
+        raise ValueError(f"The payment date can't be before the invoice was issued ({inv['issue_date']}).")
+    loc = con.execute("SELECT location_id FROM students WHERE student_id = ?",
+                      (inv["student_id"],)).fetchone()[0]
+    if method not in allowed_payment_types(con, loc):
+        raise ValueError("This student's location only takes bank transfer.")
+    record_payment(con, invoice_id, d, amount, method)
+
+
+def delete_payment(con, payment_id):
+    """Remove a payment entered by mistake."""
+    con.execute("DELETE FROM payments WHERE payment_id = ?", (payment_id,))
+
+
+def money_summary(con, on_date):
+    """Totals for the top of the Payments screen."""
+    rows = invoices_as_at(con, on_date, unpaid_only=True)
+    owed = sum(r["balance"] for r in rows)
+    overdue = sum(r["balance"] for r in rows if r["days_past_due"] > 0)
+    return {"invoices": len(rows), "owed": round(owed, 2), "overdue": round(overdue, 2),
+            "late_students": len(late_payers(con, on_date))}

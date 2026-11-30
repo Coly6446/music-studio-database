@@ -130,6 +130,17 @@ BEGIN
     SELECT RAISE(ABORT, 'Students at this location must pay by bank transfer');
 END;
 
+-- Same rule for payments received: no cash at a bank-transfer-only location.
+DROP TRIGGER IF EXISTS payments_method_insert;
+CREATE TRIGGER payments_method_insert
+BEFORE INSERT ON payments
+WHEN NEW.method = 'Cash'
+ AND (SELECT l.cash_allowed FROM students s JOIN locations l ON l.location_id = s.location_id
+      WHERE s.student_id = NEW.student_id) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Students at this location must pay by bank transfer');
+END;
+
 CREATE INDEX IF NOT EXISTS idx_lessons_student_date ON lessons (student_id, lesson_date);
 CREATE INDEX IF NOT EXISTS idx_timetable_weekday    ON timetable (weekday, valid_from, valid_to);
 CREATE INDEX IF NOT EXISTS idx_invoices_student     ON invoices (student_id, due_date);

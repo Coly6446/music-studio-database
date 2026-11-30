@@ -1,8 +1,38 @@
-# Music Studio Database – version 2 (app-ready)
+# Music Studio Database
 
-Data model and two years of fake data for a cello teaching studio, structured the way a desktop app would record it: the teacher opens the app on each teaching day, sees that day's students from the weekly timetable, and ticks attended or absent, whether 2+ hours' notice was given, whether payment is outstanding, and adds a note for missed lessons.
+![Tests](https://github.com/Coly6446/music-studio-database/actions/workflows/tests.yml/badge.svg)
+
+A desktop app and SQLite database for running a private cello teaching studio across three locations: weekly timetable, daily attendance, missed-lesson rules, invoices and payments. Built with Python (Tkinter) and SQL, with 84 automated tests.
+
+Each teaching day, the teacher opens the app, sees that day's students from the weekly timetable, and records whether each attended or was absent, whether 2+ hours' notice was given, any reason for the absence, and whether payment is outstanding. The database works out which lessons are charged, tracks invoices and payments, and flags families who are more than two weeks late paying.
 
 > All student and contact data is fake and randomly generated.
+
+## Screenshots
+
+**Today screen: recording attendance (Pymble Ladies' College)**
+
+![Today screen at PLC](docs/screenshots/today-plc.png)
+
+The attendance options are attended, absent with notice, and absent without notice, with a reason for the absence such as "Forgot lesson". Each row shows straight away whether the lesson is charged under the location's rules. The data is saved, so the student's attendance history can be checked at any time.
+
+**Today screen: home studio**
+
+![Today screen at the home studio](docs/screenshots/today-home.png)
+
+The home studio has no notice requirement, so a missed lesson there is never charged. The notice box is still available, to keep track of how well each student communicates absences.
+
+**Timetable**
+
+![Weekly timetable](docs/screenshots/timetable.png)
+
+The weekly timetable, grouped by day, with the number of lessons and teaching hours. It can be viewed as at any date and filtered by location. Lesson times are checked for clashes and for at least an hour's travel between locations.
+
+**Students**
+
+![Student list](docs/screenshots/students.png)
+
+The student list shows age (worked out from date of birth), grade, location, lesson time, payment details, and whether payment is up to date.
 
 ## Files
 
@@ -13,9 +43,10 @@ Data model and two years of fake data for a cello teaching studio, structured th
 | `generate_fake_data.py` | Simulates two years of using the app, through `studio_db.py` |
 | `export_data.py` | Exports CSVs: a flat lesson file, invoices, payments, and a Power BI star schema |
 | `reports.sql` | Ten example reports |
-| `app.py` | The desktop app (Tkinter): Today, Students and Timetable screens |
+| `app.py` | The desktop app (Tkinter): Today, Students, Timetable and Payments screens |
 | `reference_data.py` | Fixed settings: locations, terms, days off, drop-down choices |
 | `tests/` | Automated tests: unit, integration and data quality |
+| `docs/screenshots/` | Screenshots used in this README |
 | `studio.db` | The SQLite database (the app's single data file) |
 
 ## Run it
@@ -42,6 +73,11 @@ python3 -m unittest discover tests # run all the tests (about 5 seconds)
   - **History** (or click a student's name) lists every lesson recorded for that student, for this term, this year or everything, with a summary. Double-click a lesson to open that day.
   - "Teacher sick today" cancels every lesson that day without charge, and can be undone.
   - A warning lists earlier teaching days (last 90 days) with lessons not yet recorded.
+- **Payments tab:** every invoice as at any date (unpaid or all), with search.
+  - A summary shows what's owed, how much is overdue, and how many students are more than 14 days late.
+  - Each invoice shows "Due in 5 days", "Overdue 3 days" or a red "⚠ 18 days late", along with the payments made against it.
+  - **Record payment:** amount, date, and method (cash only for home students). The app refuses overpayments, payments dated before the invoice or in the future, and cash at PLC or West Ryde. A database trigger also blocks cash payments there.
+  - **Delete selected payment** fixes a mistake.
 - **Students tab:** search, add, edit, set lesson time, end enrolment.
 - **Timetable tab:** the weekly timetable as at any date, filtered by location. Add or change lesson times. Clashes are blocked, and the day's existing bookings are shown so free gaps are easy to spot.
 - **Backups:** each day the app is opened, it copies `studio.db` into `backups/`.
@@ -49,13 +85,15 @@ python3 -m unittest discover tests # run all the tests (about 5 seconds)
 
 ## Tests
 
-77 automated tests, all run with Python's built-in `unittest`:
+84 automated tests, all run with Python's built-in `unittest`:
 
 | File | Type | What it checks |
 |---|---|---|
 | `tests/test_studio_db.py` | Unit | Each data-layer function: students, timetable clashes, travel time, payment types, late payers |
 | `tests/test_integration.py` | Integration | The scripts working together: generate → export → CSV files and reports; a full data-layer flow through to balances; upgrading an older database |
 | `tests/test_data_quality.py` | Data quality | The generated data obeys every rule: no clashes, travel time, term dates, prices, the missed-lesson rule (worked out independently), payment types, the payment-outstanding tick, no active student more than 14 days late |
+
+GitHub Actions runs all the tests automatically on every push (`.github/workflows/tests.yml`); the badge at the top of this page shows the latest result.
 
 The integration and data quality tests build the data in a temporary folder, so they never change your `studio.db`. To run the data quality checks on another database, such as a real one later:
 
@@ -97,3 +135,23 @@ STUDIO_CHECK_DB=path/to/studio.db python3 -m unittest tests.test_data_quality
 - 2,976 lessons, 630 invoices and 627 payments, paid by bank transfer or cash.
 - Two students miss lessons often: one forgets her lesson or her cello, and one is often sick, especially in winter.
 - A quarter of families pay up to 2 weeks late. Two were discontinued for paying more than 2 weeks late; one still owes $225.
+
+## Planned improvements
+
+From testing the app:
+
+- **Notice period settings:** let the teacher set the notice required (currently fixed at 2 hours) for each location.
+- **Customisable grades:** add higher grades and a "For leisure" option, and let the teacher edit the grade list, for example for Suzuki or another method.
+- **Timetable display:** the timetable works, but its layout could be clearer, for example a week grid with a column per day.
+
+Next features:
+
+- Creating invoices from the app (term and monthly), with printable PDFs
+- Settings screen for school terms, public holidays and rates
+- Backup and restore
+- Make-up lessons and one-off lesson changes
+- Free slot finder
+- Income by financial year (July–June)
+- Dashboard tab
+- Export for Power BI button
+- Packaging as a Windows program (.exe), with error logging

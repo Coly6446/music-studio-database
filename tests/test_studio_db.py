@@ -143,6 +143,72 @@ class LatePaymentTests(unittest.TestCase):
         self.assertEqual(len(db.late_payers(self.con, "2026-03-03")), 1)
 
 
+class PaymentsTests(unittest.TestCase):
+    """Recording payments against invoices (Payments screen)."""
+
+    def setUp(self):
+        self.con = new_db()
+        self.plc = enrol(self.con, first="Pia", loc="PLC")
+        self.home = db.add_student(self.con, "Hal", "Home", "2012-01-01", "Beginner", "HOME", "Cash",
+                                   "Monthly", "2026-02-02")
+        db.create_invoice(self.con, "INV-P", self.plc, "2026-02-02", "2026-02-16", "2026 T1", 900, "Term")
+        db.create_invoice(self.con, "INV-H", self.home, "2026-02-28", "2026-03-14", "2026-02", 400, "Feb")
+
+    def tearDown(self):
+        self.con.close()
+
+    def balance(self, invoice_id):
+        return self.con.execute("SELECT balance FROM invoice_status WHERE invoice_id = ?",
+                                (invoice_id,)).fetchone()[0]
+
+    def test_part_then_full_payment(self):
+        db.add_payment(self.con, "INV-P", "2026-02-10", "300", "Bank transfer")
+        self.assertEqual(self.balance("INV-P"), 600)
+        db.add_payment(self.con, "INV-P", "2026-02-20", 600, "Bank transfer")
+        self.assertEqual(self.balance("INV-P"), 0)
+
+    def test_rejects_bad_payments(self):
+        bad = [("INV-P", "2026-02-10", 901, "Bank transfer"),     # more than owing
+               ("INV-P", "2026-02-10", 0, "Bank transfer"),       # nothing
+               ("INV-P", "2026-02-10", "abc", "Bank transfer"),   # not a number
+               ("INV-P", "2026-01-30", 100, "Bank transfer"),     # before the invoice
+               ("INV-P", "2026-02-10", 100, "Cash"),              # cash at PLC
+               ("INV-X", "2026-02-10", 100, "Bank transfer")]     # no such invoice
+        for args in bad:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                db.add_payment(self.con, *args)
+        self.assertEqual(self.balance("INV-P"), 900)
+
+    def test_cash_fine_at_home(self):
+        db.add_payment(self.con, "INV-H", "2026-03-01", 400, "Cash")
+        self.assertEqual(self.balance("INV-H"), 0)
+
+    def test_database_blocks_cash_at_plc_directly(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.record_payment(self.con, "INV-P", "2026-02-10", 100, "Cash")
+
+    def test_delete_payment(self):
+        db.add_payment(self.con, "INV-P", "2026-02-10", 300, "Bank transfer")
+        pid = db.payments_for_invoice(self.con, "INV-P")[0]["payment_id"]
+        db.delete_payment(self.con, pid)
+        self.assertEqual(self.balance("INV-P"), 900)
+
+    def test_invoices_as_at(self):
+        db.add_payment(self.con, "INV-P", "2026-02-25", 900, "Bank transfer")
+        before = {r["invoice_id"]: r for r in db.invoices_as_at(self.con, "2026-02-20")}
+        self.assertEqual(list(before), ["INV-P"])                     # INV-H not issued yet
+        self.assertEqual((before["INV-P"]["balance"], before["INV-P"]["days_past_due"]), (900, 4))
+        after = db.invoices_as_at(self.con, "2026-03-20", unpaid_only=True)
+        self.assertEqual([r["invoice_id"] for r in after], ["INV-H"])  # INV-P paid by then
+        self.assertEqual([r["invoice_id"] for r in db.invoices_as_at(self.con, "2026-03-20",
+                                                                       search="Hal")], ["INV-H"])
+
+    def test_money_summary(self):
+        db.add_payment(self.con, "INV-H", "2026-03-01", 100, "Cash")
+        m = db.money_summary(self.con, "2026-03-20")
+        self.assertEqual((m["invoices"], m["owed"], m["overdue"], m["late_students"]), (2, 1200, 1200, 1))
+
+
 class TimetableTests(unittest.TestCase):
     def setUp(self):
         self.con = new_db()

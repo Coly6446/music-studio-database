@@ -1,5 +1,5 @@
 """
-app.py - Music Studio desktop app: Today, Students and Timetable screens.
+app.py - Music Studio desktop app: Today, Students, Timetable and Payments screens.
 
 Run:  python3 app.py
 (On Ubuntu, Tkinter may need installing first:  sudo apt install python3-tk)
@@ -1005,6 +1005,205 @@ class TimetableTab(ttk.Frame):
             self.app.refresh_all()
 
 
+# ====================================================================== payments
+def invoice_status_text(inv):
+    """'Paid', 'Due in 5 days', 'Overdue 3 days' or '⚠ 18 days late' for an invoice row."""
+    if inv["balance"] <= 0.005:
+        return "Paid", "paid"
+    days = inv["days_past_due"]
+    if days > ref.LATE_PAYMENT_DAYS:
+        return f"⚠ {days} days late", "late"
+    if days > 0:
+        return f"Overdue {days} day{'s' if days != 1 else ''}", "overdue"
+    if days == 0:
+        return "Due today", "due"
+    return f"Due in {-days} day{'s' if days != -1 else ''}", "due"
+
+
+class PaymentForm(Dialog):
+    """Record a cash or bank transfer payment against one invoice."""
+
+    def __init__(self, app, invoice, default_date):
+        super().__init__(app, "Record payment")
+        self.app, self.inv, self.saved = app, invoice, False
+        info = (f"{invoice['student_name']}  ·  {invoice['invoice_id']}\n"
+                f"{invoice['description']}\n"
+                f"Invoice ${invoice['amount']:,.2f}, paid ${invoice['paid']:,.2f}, "
+                f"owing ${invoice['balance']:,.2f}  (due {invoice['due_date']})")
+        ttk.Label(self.body, text=info, justify="left").grid(row=0, column=0, columnspan=2,
+                                                             sticky="w", pady=(0, 10))
+        self.row = 1
+        self.amount = self.add_field("Amount ($)", ttk.Entry(self.body, width=16))
+        self.amount.insert(0, f"{invoice['balance']:.2f}")
+        self.date = self.add_field("Date paid (YYYY-MM-DD)", ttk.Entry(self.body, width=16))
+        self.date.insert(0, default_date.isoformat())
+        methods = db.allowed_payment_types(app.con, invoice["location_id"])
+        self.method = self.add_field("Method", ttk.Combobox(self.body, values=methods,
+                                                            state="readonly", width=16))
+        self.method.set(invoice["payment_type"] if invoice["payment_type"] in methods else methods[0])
+        if len(methods) == 1:
+            self.method.config(state="disabled")
+        self.add_buttons("Save payment", self.save)
+        self.amount.focus_set()
+
+    def save(self):
+        try:
+            d = db.parse_date(self.date.get(), "Date paid")
+            if d > date.today():
+                raise ValueError("The payment date can't be in the future.")
+            db.add_payment(self.app.con, self.inv["invoice_id"], d, self.amount.get().replace("$", "")
+                           .replace(",", "").strip(), self.method.get())
+            self.app.con.commit()
+        except (ValueError, sqlite3.Error) as e:
+            self.app.con.rollback()
+            return show_error(self, str(e))
+        self.saved = True
+        self.destroy()
+
+
+class PaymentsTab(ttk.Frame):
+    """Who owes what: invoices with their payments, and recording payments."""
+
+    COLUMNS = [("invoice", "Invoice", 150), ("student", "Student", 150), ("period", "Period", 80),
+               ("due", "Due", 90), ("amount", "Amount", 80), ("paid", "Paid", 80),
+               ("balance", "Owing", 80), ("status", "Status", 130)]
+
+    def __init__(self, app):
+        super().__init__(app.notebook, padding=10)
+        self.app = app
+
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        ttk.Label(top, text="As at (YYYY-MM-DD):").pack(side="left")
+        self.as_at = ttk.Entry(top, width=12)
+        self.as_at.insert(0, payments_as_at().isoformat())
+        self.as_at.pack(side="left", padx=4)
+        self.as_at.bind("<Return>", lambda e: self.refresh())
+        ttk.Button(top, text="Show", command=self.refresh).pack(side="left")
+        ttk.Label(top, text="   Show:").pack(side="left")
+        self.which = ttk.Combobox(top, values=["Unpaid invoices", "All invoices"], state="readonly",
+                                  width=15)
+        self.which.set("Unpaid invoices")
+        self.which.pack(side="left", padx=4)
+        self.which.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        ttk.Label(top, text="   Search:").pack(side="left")
+        self.search = tk.StringVar()
+        self.search.trace_add("write", lambda *a: self.refresh())
+        ttk.Entry(top, textvariable=self.search, width=18).pack(side="left", padx=4)
+
+        self.summary = tk.Label(self, anchor="w", padx=8, pady=4, bg="#eef2f7")
+        self.summary.pack(fill="x", pady=(8, 8))
+
+        self.tree = ttk.Treeview(self, columns=[c[0] for c in self.COLUMNS], show="headings",
+                                 selectmode="browse", height=14)
+        for key, title, width in self.COLUMNS:
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="e" if key in ("amount", "paid", "balance")
+                             else "w")
+        self.tree.tag_configure("late", background="#fde2e1", foreground="#9b1c1c")
+        self.tree.tag_configure("overdue", foreground="#b45309")
+        self.tree.tag_configure("paid", foreground="#6b7280")
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_payments())
+        self.tree.bind("<Double-1>", lambda e: self.record_payment())
+        self.tree.pack(fill="both", expand=True)
+
+        bottom = ttk.Frame(self)
+        bottom.pack(fill="x", pady=(8, 0))
+        left = ttk.Frame(bottom)
+        left.pack(side="left", fill="x", expand=True)
+        self.payments_title = ttk.Label(left, text="Payments for the selected invoice", foreground="#555")
+        self.payments_title.pack(anchor="w")
+        self.payments = ttk.Treeview(left, columns=("date", "amount", "method"), show="headings",
+                                     height=4, selectmode="browse")
+        for key, title, width in (("date", "Date", 110), ("amount", "Amount", 90),
+                                  ("method", "Method", 120)):
+            self.payments.heading(key, text=title)
+            self.payments.column(key, width=width, anchor="e" if key == "amount" else "w")
+        self.payments.pack(anchor="w", fill="x")
+        buttons = ttk.Frame(bottom)
+        buttons.pack(side="right", anchor="n", padx=(12, 0))
+        ttk.Button(buttons, text="Record payment", command=self.record_payment).pack(fill="x")
+        ttk.Button(buttons, text="Delete selected payment",
+                   command=self.delete_payment).pack(fill="x", pady=(6, 0))
+
+    def as_at_date(self):
+        return db.parse_date(self.as_at.get(), "As at date")
+
+    def refresh(self):
+        try:
+            d = self.as_at_date()
+        except ValueError as e:
+            return show_error(self, str(e))
+        selected = self.tree.selection()
+        self.tree.delete(*self.tree.get_children())
+        self.invoices = {}
+        for inv in db.invoices_as_at(self.app.con, d, self.which.get() == "Unpaid invoices",
+                                     self.search.get().strip() or None):
+            text, tag = invoice_status_text(inv)
+            if inv["end_date"] and inv["balance"] > 0.005:
+                text += " (left)"
+            self.invoices[inv["invoice_id"]] = inv
+            self.tree.insert("", "end", iid=inv["invoice_id"], tags=(tag,), values=(
+                inv["invoice_id"], inv["student_name"], inv["period"], inv["due_date"],
+                f"${inv['amount']:,.2f}", f"${inv['paid']:,.2f}", f"${inv['balance']:,.2f}", text))
+        m = db.money_summary(self.app.con, d)
+        text = (f"Owed: ${m['owed']:,.2f} on {m['invoices']} unpaid invoice(s)   ·   "
+                f"Overdue: ${m['overdue']:,.2f}")
+        if m["late_students"]:
+            text += f"   ·   ⚠ {m['late_students']} student(s) more than " \
+                    f"{ref.LATE_PAYMENT_DAYS} days late"
+        self.summary.config(text=text, bg="#fde2e1" if m["late_students"] else "#eef2f7")
+        if selected and self.tree.exists(selected[0]):
+            self.tree.selection_set(selected[0])
+        self.show_payments()
+
+    def selected_invoice(self, quiet=False):
+        sel = [i for i in self.tree.selection() if i in self.invoices]   # ignore rows no longer listed
+        if not sel:
+            if not quiet:
+                show_error(self, "Select an invoice in the list first.")
+            return None
+        return self.invoices[sel[0]]
+
+    def show_payments(self):
+        self.payments.delete(*self.payments.get_children())
+        inv = self.selected_invoice(quiet=True)
+        if not inv:
+            self.payments_title.config(text="Payments for the selected invoice")
+            return
+        rows = db.payments_for_invoice(self.app.con, inv["invoice_id"])
+        self.payments_title.config(text=f"Payments for {inv['invoice_id']} ({inv['student_name']}): "
+                                        f"{len(rows) or 'none yet'}")
+        for p in rows:
+            self.payments.insert("", "end", iid=str(p["payment_id"]),
+                                 values=(p["payment_date"], f"${p['amount']:,.2f}", p["method"]))
+
+    def record_payment(self):
+        inv = self.selected_invoice()
+        if not inv:
+            return
+        current = db.invoices_as_at(self.app.con, date.today(), search=inv["invoice_id"])
+        current = next((r for r in current if r["invoice_id"] == inv["invoice_id"]), inv)
+        if current["balance"] <= 0.005:
+            return show_error(self, "This invoice is already paid in full.")
+        form = PaymentForm(self.app, current, min(self.as_at_date(), date.today()))
+        form.show()
+        if form.saved:
+            self.app.refresh_all()
+
+    def delete_payment(self):
+        sel = self.payments.selection()
+        if not sel:
+            return show_error(self, "Select a payment in the lower list first.")
+        p = self.app.con.execute("SELECT * FROM payments WHERE payment_id = ?", (int(sel[0]),)).fetchone()
+        if not messagebox.askyesno("Delete payment", f"Delete the ${p['amount']:,.2f} {p['method'].lower()} "
+                                   f"payment from {p['payment_date']}?", parent=self):
+            return
+        db.delete_payment(self.app.con, p["payment_id"])
+        self.app.con.commit()
+        self.app.refresh_all()
+
+
 # ====================================================================== main window
 class StudioApp(tk.Tk):
     def __init__(self):
@@ -1022,6 +1221,8 @@ class StudioApp(tk.Tk):
         self.notebook.add(self.today_tab, text="  Today  ")
         self.notebook.add(self.students_tab, text="  Students  ")
         self.notebook.add(self.timetable_tab, text="  Timetable  ")
+        self.payments_tab = PaymentsTab(self)
+        self.notebook.add(self.payments_tab, text="  Payments  ")
         self.refresh_all()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(400, self.warn_late_payers)
@@ -1048,6 +1249,7 @@ class StudioApp(tk.Tk):
         self.today_tab.refresh()
         self.students_tab.refresh()
         self.timetable_tab.refresh()
+        self.payments_tab.refresh()
 
     def close(self):
         self.con.close()
