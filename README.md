@@ -136,13 +136,26 @@ STUDIO_CHECK_DB=path/to/studio.db python3 -m unittest tests.test_data_quality
 - Two students miss lessons often: one forgets her lesson or her cello, and one is often sick, especially in winter.
 - A quarter of families pay up to 2 weeks late. Two were discontinued for paying more than 2 weeks late; one still owes $225.
 
+## Security and privacy
+
+The app is designed to hold personal information about students (many of them children) and their families, so protecting that data is part of the plan.
+
+**Now:**
+- All data in this repository is fake and randomly generated. When the app is used for real, `studio.db` is added to `.gitignore` so real records never reach GitHub.
+- The app copies the database to a `backups/` folder each day it is opened, and `backups/` is never committed.
+- Database rules (constraints and triggers) block invalid data even if the app is bypassed.
+
+**Planned:**
+- **Login:** a password to open the app, stored only as a salted hash (`hashlib.pbkdf2_hmac`), never as plain text. Also automatic locking after a period of inactivity, and a password reset.
+- **Protecting the data file:** an app password alone doesn't protect `studio.db`, because anyone with access to the file could open it in another tool. The data should also be protected at the device level, with a strong Windows login and BitLocker disk encryption. Backups should be encrypted, and the database could optionally be encrypted with SQLCipher.
+
 ## Planned improvements
 
 From testing the app:
 
-- **Notice period settings:** let the teacher set the notice required (currently fixed at 2 hours) for each location.
-- **Customisable payment schedules:** schedules are currently fixed as termly, monthly or per lesson. The teacher should be able to add others, such as weekly.
 - **Customisable locations:** locations are currently fixed as PLC, West Ryde and the home studio. The teacher should be able to add and edit their own, each with its rate, free missed lessons, notice period and allowed payment methods.
+- **Customisable payment schedules:** schedules are currently fixed as termly, monthly or per lesson. The teacher should be able to add others, such as weekly.
+- **Notice period settings:** let the teacher set the notice required (currently fixed at 2 hours) for each location.
 - **Customisable grades:** add higher grades and a "For leisure" option, and let the teacher edit the grade list, for example for Suzuki or another method.
 - **Timetable display:** the timetable works, but its layout could be clearer, for example a week grid with a column per day.
 
@@ -157,3 +170,5 @@ Next features:
 - Dashboard tab
 - Export for Power BI button
 - Packaging as a Windows program (.exe), with error logging
+- Login and security (see Security and privacy above)
+- Docker: a container so the tests and data scripts run the same way on any computer
