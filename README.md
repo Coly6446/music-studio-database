@@ -161,6 +161,7 @@ From testing the app:
 
 Next features:
 
+- Import students: bring in an existing list or timetable from Excel/CSV or a screenshot, with a review screen to check and correct entries before saving 
 - Creating invoices from the app (term and monthly), with printable PDFs
 - Settings screen for school terms, public holidays and rates
 - Backup and restore
