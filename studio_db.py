@@ -10,7 +10,8 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from reference_data import LATE_PAYMENT_DAYS, MIN_TRAVEL_MINUTES, PAYMENT_TYPES
+from reference_data import (LATE_PAYMENT_DAYS, LOCATIONS, MIN_TRAVEL_MINUTES, PAYMENT_TYPES,
+                            RULES_START)
 
 SCHEMA = Path(__file__).parent / "schema.sql"
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -32,6 +33,9 @@ def create_schema(con):
         cols = [r[1] for r in con.execute("PRAGMA table_info(locations)")]
         if "cash_allowed" not in cols:
             con.execute("ALTER TABLE locations ADD COLUMN cash_allowed INTEGER NOT NULL DEFAULT 1")
+            # one-off upgrade: apply the studio's original cash rules to its original locations
+            con.executemany("UPDATE locations SET cash_allowed = ? WHERE location_id = ?",
+                            [(loc[5], loc[0]) for loc in LOCATIONS])
     con.executescript(SCHEMA.read_text())
 
 
@@ -422,8 +426,9 @@ def charge_preview(con, student_id, d, status, notice_given):
         return False, "Free (teacher cancelled)"
     if status == "attended":
         return True, "Charged"
-    loc = con.execute("SELECT l.* FROM locations l JOIN students s USING (location_id) "
-                      "WHERE s.student_id = ?", (student_id,)).fetchone()
+    location_id = con.execute("SELECT location_id FROM students WHERE student_id = ?",
+                              (student_id,)).fetchone()[0]
+    loc = location_rules_on(con, location_id, d)
     if loc["free_absences_per_term"] is None:
         return False, "Free (no limit at this location)"
     if not notice_given and loc["notice_hours_required"] > 0:
@@ -562,3 +567,176 @@ def money_summary(con, on_date):
     overdue = sum(r["balance"] for r in rows if r["days_past_due"] > 0)
     return {"invoices": len(rows), "owed": round(owed, 2), "overdue": round(overdue, 2),
             "late_students": len(late_payers(con, on_date))}
+
+
+
+# ---------------------------------------------------------------- Settings: locations
+def get_location(con, location_id):
+    return con.execute("SELECT * FROM locations WHERE location_id = ?", (location_id,)).fetchone()
+
+
+def location_rules_on(con, location_id, d):
+    """The missed-lesson rule a location had on a date."""
+    return con.execute("""SELECT * FROM location_rules WHERE location_id = ? AND valid_from <= ?
+                          ORDER BY valid_from DESC LIMIT 1""", (location_id, iso(d))).fetchone()
+
+
+def rule_history(con, location_id):
+    return con.execute("SELECT * FROM location_rules WHERE location_id = ? ORDER BY valid_from",
+                       (location_id,)).fetchall()
+
+
+def students_at_location(con, location_id, current_only=False):
+    sql = "SELECT COUNT(*) FROM students WHERE location_id = ?"
+    if current_only:
+        sql += " AND end_date IS NULL"
+    return con.execute(sql, (location_id,)).fetchone()[0]
+
+
+def _check_rules(free_absences, notice_hours):
+    if free_absences is not None and (not isinstance(free_absences, int) or free_absences < 0):
+        raise ValueError("Free missed lessons must be a whole number, 0 or more (or no limit).")
+    if not isinstance(notice_hours, int) or not 0 <= notice_hours <= 168:
+        raise ValueError("Notice must be a whole number of hours between 0 and 168 (one week).")
+
+
+def make_location_id(con, name):
+    """A short code from the name's initials: 'Chatswood Music Centre' -> 'CMC'."""
+    words = [w for w in name.replace("'", "").split() if w[0].isalnum()]
+    base = "".join(w[0] for w in words).upper()[:6] or "LOC"
+    code, n = base, 2
+    while get_location(con, code):
+        code, n = f"{base}{n}", n + 1
+    return code
+
+
+def add_location(con, name, hourly_rate, free_absences, notice_hours, cash_allowed, code=None):
+    """Add a teaching location. Its rules apply to all its lessons."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("The location needs a name.")
+    if con.execute("SELECT 1 FROM locations WHERE lower(name) = lower(?)", (name,)).fetchone():
+        raise ValueError(f"There is already a location called {name}.")
+    if float(hourly_rate) <= 0:
+        raise ValueError("The hourly rate must be more than $0.")
+    _check_rules(free_absences, notice_hours)
+    code = (code or "").strip().upper() or make_location_id(con, name)
+    if not code.isalnum() or len(code) > 8:
+        raise ValueError("The short code must be up to 8 letters or numbers, e.g. CMC.")
+    if get_location(con, code):
+        raise ValueError(f"The code {code} is already used by another location.")
+    con.execute("INSERT INTO locations VALUES (?,?,?,?,?,?)",
+                (code, name, float(hourly_rate), free_absences, notice_hours, int(bool(cash_allowed))))
+    con.execute("INSERT INTO location_rules VALUES (?,?,?,?)",
+                (code, RULES_START, free_absences, notice_hours))
+    return code
+
+
+def update_location(con, location_id, name, hourly_rate, cash_allowed, apply_rate_to_students=False):
+    """Change a location's name, rate or cash setting. A new rate is used for new
+    students, and for current students too if apply_rate_to_students is True.
+    Lessons already recorded keep the price they had."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("The location needs a name.")
+    if con.execute("SELECT 1 FROM locations WHERE lower(name) = lower(?) AND location_id <> ?",
+                   (name, location_id)).fetchone():
+        raise ValueError(f"There is already a location called {name}.")
+    if float(hourly_rate) <= 0:
+        raise ValueError("The hourly rate must be more than $0.")
+    if not cash_allowed:
+        n = con.execute("SELECT COUNT(*) FROM students WHERE location_id = ? AND payment_type = 'Cash' "
+                        "AND end_date IS NULL", (location_id,)).fetchone()[0]
+        if n:
+            raise ValueError(f"{n} current student(s) here pay cash. Change their payment type to "
+                             "bank transfer first.")
+    con.execute("UPDATE locations SET name = ?, hourly_rate = ?, cash_allowed = ? WHERE location_id = ?",
+                (name, float(hourly_rate), int(bool(cash_allowed)), location_id))
+    if apply_rate_to_students:
+        con.execute("UPDATE students SET rate_per_hour = ? WHERE location_id = ? AND end_date IS NULL",
+                    (float(hourly_rate), location_id))
+
+
+def set_location_rules(con, location_id, free_absences, notice_hours, from_date):
+    """Change a location's missed-lesson rules from a date onwards. Lessons
+    before that date are still charged under the rule they had."""
+    _check_rules(free_absences, notice_hours)
+    d = iso(from_date)
+    con.execute("INSERT OR REPLACE INTO location_rules VALUES (?,?,?,?)",
+                (location_id, d, free_absences, notice_hours))
+    # keep the location's 'current rule' columns in step with the rule in force today
+    now = location_rules_on(con, location_id, date.today())
+    con.execute("UPDATE locations SET free_absences_per_term = ?, notice_hours_required = ? "
+                "WHERE location_id = ?",
+                (now["free_absences_per_term"], now["notice_hours_required"], location_id))
+
+
+def delete_location(con, location_id):
+    """Delete a location that no student has ever used."""
+    n = students_at_location(con, location_id)
+    if n:
+        raise ValueError(f"{n} student(s) have lessons at this location, so it can't be deleted. "
+                         "You can rename it instead.")
+    con.execute("DELETE FROM location_rules WHERE location_id = ?", (location_id,))
+    con.execute("DELETE FROM locations WHERE location_id = ?", (location_id,))
+
+
+# ---------------------------------------------------------------- Settings: grades
+def list_grades(con):
+    """Grades in display order, with how many students are at each."""
+    return con.execute("""SELECT g.name, g.sort_order,
+                                 (SELECT COUNT(*) FROM students s WHERE s.cello_grade = g.name) AS students
+                          FROM grades g ORDER BY g.sort_order""").fetchall()
+
+
+def grade_names(con):
+    return [g["name"] for g in list_grades(con)]
+
+
+def _clean_grade(con, name, ignore=None):
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("The grade needs a name.")
+    clash = con.execute("SELECT name FROM grades WHERE lower(name) = lower(?)", (name,)).fetchone()
+    if clash and clash["name"] != ignore:
+        raise ValueError(f"There is already a grade called {clash['name']}.")
+    return name
+
+
+def add_grade(con, name, after=None):
+    """Add a grade at the end of the list, or just after another grade."""
+    name = _clean_grade(con, name)
+    if after:
+        pos = con.execute("SELECT sort_order FROM grades WHERE name = ?", (after,)).fetchone()[0] + 1
+        con.execute("UPDATE grades SET sort_order = sort_order + 1 WHERE sort_order >= ?", (pos,))
+    else:
+        pos = (con.execute("SELECT MAX(sort_order) FROM grades").fetchone()[0] or 0) + 1
+    con.execute("INSERT INTO grades VALUES (?, ?)", (name, pos))
+    return name
+
+
+def rename_grade(con, old, new):
+    """Rename a grade; students at that grade are updated too."""
+    new = _clean_grade(con, new, ignore=old)
+    con.execute("UPDATE grades SET name = ? WHERE name = ?", (new, old))
+    con.execute("UPDATE students SET cello_grade = ? WHERE cello_grade = ?", (new, old))
+    return new
+
+
+def delete_grade(con, name):
+    n = con.execute("SELECT COUNT(*) FROM students WHERE cello_grade = ?", (name,)).fetchone()[0]
+    if n:
+        raise ValueError(f"{n} student(s) are at {name}. Move them to another grade first.")
+    con.execute("DELETE FROM grades WHERE name = ?", (name,))
+
+
+def move_grade(con, name, step):
+    """Move a grade up (step=-1) or down (step=1) the list."""
+    names = grade_names(con)
+    i = names.index(name)
+    j = i + step
+    if not 0 <= j < len(names):
+        return
+    names[i], names[j] = names[j], names[i]
+    con.executemany("UPDATE grades SET sort_order = ? WHERE name = ?",
+                    [(k, n) for k, n in enumerate(names, 1)])

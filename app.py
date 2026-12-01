@@ -1,5 +1,5 @@
 """
-app.py - Music Studio desktop app: Today, Students, Timetable and Payments screens.
+app.py - Music Studio desktop app: Today, Students, Timetable, Payments and Settings screens.
 
 Run:  python3 app.py
 (On Ubuntu, Tkinter may need installing first:  sudo apt install python3-tk)
@@ -107,8 +107,8 @@ class StudentForm(Dialog):
         self.first = self.add_field("First name *", ttk.Entry(self.body, width=32))
         self.last = self.add_field("Last name *", ttk.Entry(self.body, width=32))
         self.dob = self.add_field("Date of birth * (YYYY-MM-DD)", ttk.Entry(self.body, width=32))
-        self.grade = self.add_field("Cello grade *", ttk.Combobox(self.body, values=ref.GRADES,
-                                                                  state="readonly"))
+        self.grade = self.add_field("Cello grade *", ttk.Combobox(
+            self.body, values=db.grade_names(app.con), state="readonly", width=30))
         self.location = self.add_field("Location *", ttk.Combobox(
             self.body, values=list(self.locations), state="readonly"))
         self.rate = self.add_field("Rate per hour ($) *", ttk.Entry(self.body, width=32))
@@ -140,7 +140,7 @@ class StudentForm(Dialog):
             self.schedule.set(s["payment_schedule"])
             self.update_payment_choices()
         else:
-            self.grade.set("Beginner")
+            self.grade.set(db.grade_names(app.con)[0])
             self.ptype.set("Bank transfer")
             self.schedule.set("Termly")
             self.start.insert(0, today)
@@ -434,8 +434,9 @@ class LessonRow:
         for r in self.radios:
             r.pack(side="left", padx=(0, 6))
 
-        self.notice_box = ttk.Checkbutton(parent, text="2+ hours notice", variable=self.notice,
-                                          command=self.save)
+        hours = db.location_rules_on(self.con, slot["location_id"], d)["notice_hours_required"]
+        self.notice_box = ttk.Checkbutton(parent, text=f"{hours}+ hours notice" if hours else "Gave notice",
+                                          variable=self.notice, command=self.save)
         self.notice_box.grid(row=row, column=3, sticky="nw", **pad)
 
         self.note = ttk.Combobox(parent, values=ref.ABSENCE_REASONS, width=26)
@@ -931,7 +932,7 @@ class TimetableTab(ttk.Frame):
         self.as_at.bind("<Return>", lambda e: self.refresh())
         ttk.Button(top, text="Show", command=self.refresh).pack(side="left")
         ttk.Label(top, text="   Location:").pack(side="left")
-        self.loc = ttk.Combobox(top, values=["All", "PLC", "WR", "HOME"], state="readonly", width=8)
+        self.loc = ttk.Combobox(top, values=["All"], state="readonly", width=8)
         self.loc.set("All")
         self.loc.pack(side="left", padx=4)
         self.loc.bind("<<ComboboxSelected>>", lambda e: self.refresh())
@@ -969,6 +970,10 @@ class TimetableTab(ttk.Frame):
         except ValueError as e:
             return show_error(self, str(e))
         self.tree.delete(*self.tree.get_children())
+        codes = [l["location_id"] for l in db.list_locations(self.app.con)]
+        self.loc.config(values=["All"] + codes)
+        if self.loc.get() not in codes:
+            self.loc.set("All")
         rows = [r for r in db.timetable_on(self.app.con, on)
                 if self.loc.get() == "All" or r["location_id"] == self.loc.get()]
         total_minutes = 0
@@ -1204,6 +1209,265 @@ class PaymentsTab(ttk.Frame):
         self.app.refresh_all()
 
 
+# ====================================================================== settings
+def describe_rules(free_absences, notice_hours):
+    """Plain-English summary of a location's missed-lesson rule."""
+    if free_absences is None:
+        return "Missed lessons never charged"
+    if free_absences == 0:
+        return "Every missed lesson charged"
+    notice = f" with {notice_hours}+ hours notice" if notice_hours else ""
+    return f"First {free_absences} missed per term free{notice}"
+
+
+class LocationForm(Dialog):
+    """Add a location, or edit one. Missed-lesson rule changes apply from a chosen date."""
+
+    def __init__(self, app, location=None):
+        super().__init__(app, "Edit location" if location else "Add location")
+        self.app, self.loc, self.saved = app, location, False
+        rules = db.location_rules_on(app.con, location["location_id"], date.today()) if location else None
+
+        self.name = self.add_field("Name *", ttk.Entry(self.body, width=32))
+        self.code = self.add_field("Short code (shown in lists)", ttk.Entry(self.body, width=10))
+        self.rate = self.add_field("Hourly rate ($) *", ttk.Entry(self.body, width=10))
+        self.cash = tk.BooleanVar(value=bool(location["cash_allowed"]) if location else True)
+        self.add_field("Payment", ttk.Checkbutton(self.body, text="Cash accepted (bank transfer always is)",
+                                                  variable=self.cash))
+        self.apply_rate = tk.BooleanVar(value=False)
+        if location:
+            n = db.students_at_location(app.con, location["location_id"], current_only=True)
+            self.add_field("", ttk.Checkbutton(self.body, variable=self.apply_rate,
+                                               text=f"Use a changed rate for the {n} current student(s) here too"))
+
+        ttk.Separator(self.body).grid(row=self.row, column=0, columnspan=2, sticky="ew", pady=10)
+        self.row += 1
+        ttk.Label(self.body, text="Missed lessons", font=app.today_tab.bold).grid(
+            row=self.row, column=0, sticky="w")
+        self.row += 1
+        self.no_limit = tk.BooleanVar(value=rules["free_absences_per_term"] is None if rules else False)
+        self.add_field("", ttk.Checkbutton(self.body, text="Never charge for missed lessons",
+                                           variable=self.no_limit, command=self.update_look))
+        self.free = self.add_field("Free missed lessons per term", ttk.Entry(self.body, width=10))
+        self.notice = self.add_field("Notice needed for a free miss (hours)", ttk.Entry(self.body, width=10))
+        self.from_date = self.add_field("Rule applies from (YYYY-MM-DD)", ttk.Entry(self.body, width=14))
+        self.history = ttk.Label(self.body, foreground="#555", justify="left")
+        self.add_field("", self.history)
+
+        if location:
+            self.name.insert(0, location["name"])
+            self.code.insert(0, location["location_id"])
+            self.code.config(state="disabled")          # the code links lessons to it, so it stays
+            self.rate.insert(0, f"{location['hourly_rate']:g}")
+            if rules["free_absences_per_term"] is not None:
+                self.free.insert(0, str(rules["free_absences_per_term"]))
+            self.notice.insert(0, str(rules["notice_hours_required"]))
+            self.from_date.insert(0, date.today().isoformat())
+            past = db.rule_history(app.con, location["location_id"])
+            self.history.config(text="Rule history:\n" + "\n".join(
+                f"  from {'the start' if r['valid_from'] == ref.RULES_START else r['valid_from']}: "
+                f"{describe_rules(r['free_absences_per_term'], r['notice_hours_required'])}" for r in past)
+                + "\nLessons before the 'applies from' date keep the rule they had.")
+        else:
+            self.free.insert(0, "2")
+            self.notice.insert(0, "2")
+            self.from_date.insert(0, ref.RULES_START)
+            self.from_date.config(state="disabled")     # a new location's rule applies to all its lessons
+            self.history.config(text="Leave the code blank to make one from the name.")
+        self.update_look()
+        self.add_buttons("Save", self.save)
+        self.name.focus_set()
+
+    def update_look(self):
+        state = "disabled" if self.no_limit.get() else "normal"
+        self.free.config(state=state)
+        self.notice.config(state=state)
+
+    def save(self):
+        con = self.app.con
+        try:
+            try:
+                rate = float(self.rate.get().replace("$", ""))
+            except ValueError:
+                raise ValueError("The hourly rate must be a number, e.g. 85.")
+            if self.no_limit.get():
+                free, notice = None, 0
+            else:
+                try:
+                    free, notice = int(self.free.get()), int(self.notice.get() or 0)
+                except ValueError:
+                    raise ValueError("Free missed lessons and notice hours must be whole numbers.")
+            if self.loc:
+                lid = self.loc["location_id"]
+                db.update_location(con, lid, self.name.get(), rate, self.cash.get(), self.apply_rate.get())
+                old = db.location_rules_on(con, lid, date.today())
+                if (old["free_absences_per_term"], old["notice_hours_required"]) != (free, notice):
+                    start = db.parse_date(self.from_date.get(), "Rule applies from")
+                    db.set_location_rules(con, lid, free, notice, start)
+            else:
+                db.add_location(con, self.name.get(), rate, free, notice, self.cash.get(), self.code.get())
+            con.commit()
+        except (ValueError, sqlite3.Error) as e:
+            con.rollback()
+            return show_error(self, str(e))
+        self.saved = True
+        self.destroy()
+
+
+class GradeNameForm(Dialog):
+    def __init__(self, app, title, current=""):
+        super().__init__(app, title)
+        self.value = None
+        self.entry = self.add_field("Grade name", ttk.Entry(self.body, width=30))
+        self.entry.insert(0, current)
+        self.add_buttons("Save", self.save)
+        self.entry.focus_set()
+
+    def save(self):
+        self.value = self.entry.get().strip()
+        self.destroy()
+
+
+class SettingsTab(ttk.Frame):
+    """Locations (with their rates and missed-lesson rules) and the grade list."""
+
+    def __init__(self, app):
+        super().__init__(app.notebook, padding=10)
+        self.app = app
+        inner = ttk.Notebook(self)
+        inner.pack(fill="both", expand=True)
+
+        # ---- locations
+        locs = ttk.Frame(inner, padding=10)
+        inner.add(locs, text="  Locations  ")
+        cols = [("code", "Code", 70), ("name", "Name", 200), ("rate", "Rate / hour", 90),
+                ("cash", "Cash?", 60), ("rule", "Missed lessons", 300), ("students", "Students", 80)]
+        self.locations = ttk.Treeview(locs, columns=[c[0] for c in cols], show="headings",
+                                      selectmode="browse", height=10)
+        for key, title, width in cols:
+            self.locations.heading(key, text=title)
+            self.locations.column(key, width=width, anchor="w")
+        self.locations.bind("<Double-1>", lambda e: self.edit_location())
+        self.locations.pack(fill="both", expand=True)
+        bar = ttk.Frame(locs)
+        bar.pack(fill="x", pady=(8, 0))
+        ttk.Button(bar, text="Add location", command=self.add_location).pack(side="left")
+        ttk.Button(bar, text="Edit location", command=self.edit_location).pack(side="left", padx=6)
+        ttk.Button(bar, text="Delete location", command=self.delete_location).pack(side="right")
+
+        # ---- grades
+        grades = ttk.Frame(inner, padding=10)
+        inner.add(grades, text="  Grades  ")
+        self.grades = ttk.Treeview(grades, columns=("grade", "students"), show="headings",
+                                   selectmode="browse", height=14)
+        self.grades.heading("grade", text="Grade (in order)")
+        self.grades.heading("students", text="Students")
+        self.grades.column("grade", width=260)
+        self.grades.column("students", width=80)
+        self.grades.pack(side="left", fill="y")
+        side = ttk.Frame(grades, padding=(10, 0))
+        side.pack(side="left", fill="y")
+        for text, cmd in (("Add grade", self.add_grade), ("Rename", self.rename_grade),
+                          ("Move up", lambda: self.move_grade(-1)),
+                          ("Move down", lambda: self.move_grade(1)), ("Delete", self.delete_grade)):
+            ttk.Button(side, text=text, command=cmd, width=12).pack(pady=(0, 6))
+        ttk.Label(side, text="Add your own grades, such as\nSuzuki books, and put them\nin the order "
+                             "you want them\nshown in lists.", foreground="#666").pack(pady=(10, 0))
+
+    def refresh(self):
+        con = self.app.con
+        self.locations.delete(*self.locations.get_children())
+        for l in db.list_locations(con):
+            r = db.location_rules_on(con, l["location_id"], date.today())
+            self.locations.insert("", "end", iid=l["location_id"], values=(
+                l["location_id"], l["name"], f"${l['hourly_rate']:,.2f}", "Yes" if l["cash_allowed"] else "No",
+                describe_rules(r["free_absences_per_term"], r["notice_hours_required"]),
+                db.students_at_location(con, l["location_id"], current_only=True)))
+        selected = self.grades.selection()
+        self.grades.delete(*self.grades.get_children())
+        for g in db.list_grades(con):
+            self.grades.insert("", "end", iid=g["name"], values=(g["name"], g["students"]))
+        if selected and self.grades.exists(selected[0]):
+            self.grades.selection_set(selected[0])
+
+    # ---- locations
+    def selected_location(self):
+        sel = self.locations.selection()
+        if not sel:
+            show_error(self, "Select a location first.")
+            return None
+        return db.get_location(self.app.con, sel[0])
+
+    def add_location(self):
+        form = LocationForm(self.app)
+        form.show()
+        if form.saved:
+            self.app.refresh_all()
+
+    def edit_location(self):
+        loc = self.selected_location()
+        if loc:
+            form = LocationForm(self.app, loc)
+            form.show()
+            if form.saved:
+                self.app.refresh_all()
+
+    def delete_location(self):
+        loc = self.selected_location()
+        if not loc or not messagebox.askyesno("Delete location", f"Delete {loc['name']}?", parent=self):
+            return
+        try:
+            db.delete_location(self.app.con, loc["location_id"])
+            self.app.con.commit()
+        except ValueError as e:
+            self.app.con.rollback()
+            return show_error(self, str(e))
+        self.app.refresh_all()
+
+    # ---- grades
+    def selected_grade(self, quiet=False):
+        sel = self.grades.selection()
+        if not sel and not quiet:
+            show_error(self, "Select a grade first.")
+        return sel[0] if sel else None
+
+    def change_grades(self, action):
+        try:
+            result = action()
+            self.app.con.commit()
+        except ValueError as e:
+            self.app.con.rollback()
+            return show_error(self, str(e))
+        self.app.refresh_all()
+        if isinstance(result, str) and self.grades.exists(result):
+            self.grades.selection_set(result)
+
+    def add_grade(self):
+        form = GradeNameForm(self.app, "Add grade")
+        form.show()
+        if form.value:
+            after = self.selected_grade(quiet=True)
+            self.change_grades(lambda: db.add_grade(self.app.con, form.value, after=after))
+
+    def rename_grade(self):
+        old = self.selected_grade()
+        if old:
+            form = GradeNameForm(self.app, "Rename grade", old)
+            form.show()
+            if form.value and form.value != old:
+                self.change_grades(lambda: db.rename_grade(self.app.con, old, form.value))
+
+    def move_grade(self, step):
+        name = self.selected_grade()
+        if name:
+            self.change_grades(lambda: (db.move_grade(self.app.con, name, step), name)[1])
+
+    def delete_grade(self):
+        name = self.selected_grade()
+        if name and messagebox.askyesno("Delete grade", f"Delete the grade {name}?", parent=self):
+            self.change_grades(lambda: db.delete_grade(self.app.con, name))
+
+
 # ====================================================================== main window
 class StudioApp(tk.Tk):
     def __init__(self):
@@ -1223,6 +1487,8 @@ class StudioApp(tk.Tk):
         self.notebook.add(self.timetable_tab, text="  Timetable  ")
         self.payments_tab = PaymentsTab(self)
         self.notebook.add(self.payments_tab, text="  Payments  ")
+        self.settings_tab = SettingsTab(self)
+        self.notebook.add(self.settings_tab, text="  Settings  ")
         self.refresh_all()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(400, self.warn_late_payers)
@@ -1250,6 +1516,7 @@ class StudioApp(tk.Tk):
         self.students_tab.refresh()
         self.timetable_tab.refresh()
         self.payments_tab.refresh()
+        self.settings_tab.refresh()
 
     def close(self):
         self.con.close()

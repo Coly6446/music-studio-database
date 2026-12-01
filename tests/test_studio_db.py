@@ -209,6 +209,129 @@ class PaymentsTests(unittest.TestCase):
         self.assertEqual((m["invoices"], m["owed"], m["overdue"], m["late_students"]), (2, 1200, 1200, 1))
 
 
+class LocationSettingsTests(unittest.TestCase):
+    """Customisable locations and their dated missed-lesson rules."""
+
+    def setUp(self):
+        self.con = new_db()
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_new_database_has_starting_locations_and_rules(self):
+        self.assertEqual([l["location_id"] for l in db.list_locations(self.con)], ["HOME", "PLC", "WR"])
+        self.assertEqual(db.location_rules_on(self.con, "WR", "2026-03-01")["free_absences_per_term"], 2)
+
+    def test_add_location_makes_a_code_and_a_rule(self):
+        code = db.add_location(self.con, "Chatswood Music Centre", 85, 1, 24, False)
+        self.assertEqual(code, "CMC")
+        rule = db.location_rules_on(self.con, "CMC", "2026-03-01")
+        self.assertEqual((rule["free_absences_per_term"], rule["notice_hours_required"]), (1, 24))
+        self.assertEqual(db.allowed_payment_types(self.con, "CMC"), ["Bank transfer"])
+        self.assertEqual(db.add_location(self.con, "Chatswood Mall", 80, None, 0, True), "CM")
+        self.assertEqual(db.add_location(self.con, "Castle Mews", 80, None, 0, True), "CM2")
+
+    def test_add_location_checks(self):
+        bad = [("", 85, 1, 2, True), ("West Ryde", 85, 1, 2, True), ("New", 0, 1, 2, True),
+               ("New", 85, -1, 2, True), ("New", 85, 1, 500, True)]
+        for args in bad:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                db.add_location(self.con, *args)
+        with self.assertRaises(ValueError):
+            db.add_location(self.con, "New", 85, 1, 2, True, code="PLC")      # code taken
+
+    def test_rule_change_applies_from_its_date_only(self):
+        sid = enrol(self.con, loc="WR")
+        db.add_slot(self.con, sid, 0, "16:00", 30, "2026-02-02")
+        def miss(d):
+            slot = db.slots_on(self.con, d)[0]
+            return db.save_lesson(self.con, slot, d, "absent", notice_given=True, note="Sick")
+        early = miss("2026-02-02")                     # first notified miss of Term 1
+        db.set_location_rules(self.con, "WR", 0, 2, "2026-02-09")   # from 9 Feb: no free misses
+        late = miss("2026-02-16")
+        charged = dict(self.con.execute("SELECT lesson_id, is_charged FROM lesson_charges").fetchall())
+        self.assertEqual((charged[early], charged[late]), (0, 1))
+        self.assertEqual(db.charge_preview(self.con, sid, "2026-02-02", "absent", True)[0], False)
+        self.assertEqual(db.charge_preview(self.con, sid, "2026-02-23", "absent", True)[0], True)
+        self.assertEqual(len(db.rule_history(self.con, "WR")), 2)
+
+    def test_current_rule_columns_follow_todays_rule(self):
+        db.set_location_rules(self.con, "PLC", 3, 24, "2020-01-01")
+        loc = db.get_location(self.con, "PLC")
+        self.assertEqual((loc["free_absences_per_term"], loc["notice_hours_required"]), (3, 24))
+        db.set_location_rules(self.con, "PLC", 0, 24, "2099-01-01")   # future change
+        self.assertEqual(db.get_location(self.con, "PLC")["free_absences_per_term"], 3)
+
+    def test_rate_change_for_current_students_only_if_asked(self):
+        a = enrol(self.con, loc="PLC")
+        b = enrol(self.con, first="Left", loc="PLC")
+        db.end_enrolment(self.con, b, "2026-04-02")
+        db.update_location(self.con, "PLC", "Pymble Ladies' College", 110, False)
+        self.assertEqual(db.get_student(self.con, a)["rate_per_hour"], 105)
+        db.update_location(self.con, "PLC", "Pymble Ladies' College", 110, False, apply_rate_to_students=True)
+        self.assertEqual((db.get_student(self.con, a)["rate_per_hour"],
+                          db.get_student(self.con, b)["rate_per_hour"]), (110, 105))
+
+    def test_cannot_stop_cash_while_students_pay_cash(self):
+        db.add_student(self.con, "C", "Ash", "2012-01-01", "Beginner", "HOME", "Cash", "Monthly",
+                       "2026-02-02")
+        with self.assertRaises(ValueError):
+            db.update_location(self.con, "HOME", "Home studio", 100, False)
+
+    def test_delete_location_only_if_unused(self):
+        enrol(self.con, loc="WR")
+        with self.assertRaises(ValueError):
+            db.delete_location(self.con, "WR")
+        code = db.add_location(self.con, "Temporary", 50, 1, 2, True)
+        db.delete_location(self.con, code)
+        self.assertIsNone(db.get_location(self.con, code))
+        self.assertEqual(db.rule_history(self.con, code), [])
+
+
+class GradeSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.con = new_db()
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_default_grades_in_order(self):
+        names = db.grade_names(self.con)
+        self.assertEqual(names[:3], ["Beginner", "AMEB Preliminary", "AMEB Grade 1"])
+        self.assertIn("For leisure", names)
+        self.assertIn("AMEB AMusA", names)
+
+    def test_add_at_end_and_after(self):
+        db.add_grade(self.con, "Suzuki Book 1", after="Beginner")
+        db.add_grade(self.con, "Adult returner")
+        names = db.grade_names(self.con)
+        self.assertEqual(names[:2], ["Beginner", "Suzuki Book 1"])
+        self.assertEqual(names[-1], "Adult returner")
+        with self.assertRaises(ValueError):
+            db.add_grade(self.con, "suzuki book 1")
+        with self.assertRaises(ValueError):
+            db.add_grade(self.con, "  ")
+
+    def test_rename_moves_students(self):
+        sid = enrol(self.con)                                  # AMEB Grade 2
+        db.rename_grade(self.con, "AMEB Grade 2", "Grade 2 (AMEB)")
+        self.assertEqual(db.get_student(self.con, sid)["cello_grade"], "Grade 2 (AMEB)")
+        self.assertNotIn("AMEB Grade 2", db.grade_names(self.con))
+
+    def test_delete_only_if_unused(self):
+        enrol(self.con)
+        with self.assertRaises(ValueError):
+            db.delete_grade(self.con, "AMEB Grade 2")
+        db.delete_grade(self.con, "AMEB FMusA")
+        self.assertNotIn("AMEB FMusA", db.grade_names(self.con))
+
+    def test_move(self):
+        db.move_grade(self.con, "AMEB Preliminary", -1)
+        self.assertEqual(db.grade_names(self.con)[:2], ["AMEB Preliminary", "Beginner"])
+        db.move_grade(self.con, "AMEB Preliminary", -1)        # already first: no change
+        self.assertEqual(db.grade_names(self.con)[0], "AMEB Preliminary")
+
+
 class TimetableTests(unittest.TestCase):
     def setUp(self):
         self.con = new_db()

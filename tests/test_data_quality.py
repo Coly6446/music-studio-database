@@ -161,7 +161,6 @@ class LessonQuality(unittest.TestCase):
 
     def test_missed_lesson_rule(self):
         """Work out every lesson's charge independently and compare with lesson_charges."""
-        locs = {r["location_id"]: r for r in rows("SELECT * FROM locations")}
         excused = Counter()
         charged_by_view = {r["lesson_id"]: r["is_charged"]
                            for r in rows("SELECT lesson_id, is_charged FROM lesson_charges")}
@@ -169,7 +168,7 @@ class LessonQuality(unittest.TestCase):
                          JOIN students s USING (student_id)
                          JOIN terms t ON l.lesson_date BETWEEN t.start_date AND t.end_date
                          ORDER BY l.lesson_date"""):
-            loc = locs[l["location_id"]]
+            loc = db.location_rules_on(con, l["location_id"], l["lesson_date"])
             if l["status"] == "teacher_cancelled":
                 expected = 0
             elif l["status"] == "attended":
@@ -204,7 +203,7 @@ class StudentQuality(unittest.TestCase):
     def test_values_come_from_the_allowed_lists(self):
         for s in rows("SELECT * FROM students"):
             with self.subTest(student=s["student_id"]):
-                self.assertIn(s["cello_grade"], ref.GRADES)
+                self.assertIn(s["cello_grade"], db.grade_names(con))
                 self.assertIn(s["payment_schedule"], ref.PAYMENT_SCHEDULES)
 
     def test_no_cash_at_plc_or_west_ryde(self):

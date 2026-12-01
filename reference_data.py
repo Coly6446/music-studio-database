@@ -30,7 +30,13 @@ ABSENCE_REASONS = ["Sick", "Forgot lesson", "Forgot cello to school", "School ex
                    "Doctor's appointment", "No-show, no reply", "Work commitment",
                    "Travelling for work"]
 
+# The grades used by the fake data generator
 GRADES = ["Beginner", "AMEB Preliminary"] + [f"AMEB Grade {n}" for n in range(1, 9)]
+# The grade list a new database starts with; teachers can edit it in Settings
+DEFAULT_GRADES = GRADES + ["AMEB Certificate of Performance", "AMEB AMusA", "AMEB LMusA",
+                           "AMEB FMusA", "For leisure"]
+# Date used for a location's first rule (rules apply from the very start)
+RULES_START = "2000-01-01"
 PAYMENT_TYPES = ["Bank transfer", "Cash"]
 PAYMENT_SCHEDULES = ["Termly", "Monthly", "Per lesson"]
 LESSON_LENGTHS = [30, 45, 60]
@@ -43,11 +49,23 @@ LATE_PAYMENT_DAYS = 14
 
 
 def load_into(con):
-    """Fill the database with the fixed settings (safe to run again: existing
-    rows are kept, and each location's cash rule is brought up to date)."""
-    con.executemany("INSERT OR IGNORE INTO locations VALUES (?,?,?,?,?,?)", LOCATIONS)
-    con.executemany("UPDATE locations SET cash_allowed = ? WHERE location_id = ?",
-                    [(loc[5], loc[0]) for loc in LOCATIONS])
+    """Fill in starting settings where the database has none yet. Safe to run every
+    time the app opens: anything the teacher has set up or changed is left alone."""
+    if not con.execute("SELECT COUNT(*) FROM locations").fetchone()[0]:
+        con.executemany("INSERT INTO locations VALUES (?,?,?,?,?,?)", LOCATIONS)
+    # every location needs a starting rule (also upgrades databases made before rules had dates)
+    con.execute("""INSERT INTO location_rules
+                   SELECT location_id, ?, free_absences_per_term, notice_hours_required
+                   FROM locations l
+                   WHERE NOT EXISTS (SELECT 1 FROM location_rules r WHERE r.location_id = l.location_id)""",
+                (RULES_START,))
+    if not con.execute("SELECT COUNT(*) FROM grades").fetchone()[0]:
+        con.executemany("INSERT INTO grades VALUES (?, ?)",
+                        [(g, i) for i, g in enumerate(DEFAULT_GRADES, 1)])
+    # grades students already have but the list doesn't (from older databases)
+    con.execute("""INSERT INTO grades
+                   SELECT DISTINCT cello_grade, (SELECT MAX(sort_order) FROM grades) + 1
+                   FROM students WHERE cello_grade NOT IN (SELECT name FROM grades)""")
     con.executemany("INSERT OR IGNORE INTO terms VALUES (?,?,?,?)", TERMS)
     con.executemany("INSERT OR IGNORE INTO days_off VALUES (?,?)", DAYS_OFF)
     con.commit()

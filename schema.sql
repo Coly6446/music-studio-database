@@ -12,12 +12,32 @@ CREATE TABLE IF NOT EXISTS locations (
     location_id            TEXT PRIMARY KEY,
     name                   TEXT NOT NULL UNIQUE,
     hourly_rate            REAL NOT NULL CHECK (hourly_rate > 0),
+    -- The two rules below are the location's CURRENT rules, shown on screens.
+    -- Charges use location_rules, which keeps their history with dates.
     -- Missed lessons per term that can be free. NULL = missed lessons never charged.
     free_absences_per_term INTEGER CHECK (free_absences_per_term >= 0),
     -- Notice needed for a missed lesson to count as free (0 = none needed).
     notice_hours_required  INTEGER NOT NULL DEFAULT 0,
     -- 1 = students here may pay cash; 0 = bank transfer only
     cash_allowed           INTEGER NOT NULL DEFAULT 1 CHECK (cash_allowed IN (0, 1))
+);
+
+-- Missed-lesson rules for each location, with the date each version starts.
+-- A lesson is charged under the rule in force on the lesson's date, so
+-- changing a rule never changes charges for lessons before that date.
+CREATE TABLE IF NOT EXISTS location_rules (
+    location_id            TEXT    NOT NULL REFERENCES locations(location_id),
+    valid_from             TEXT    NOT NULL,
+    free_absences_per_term INTEGER CHECK (free_absences_per_term >= 0),   -- NULL = no limit
+    notice_hours_required  INTEGER NOT NULL DEFAULT 0 CHECK (notice_hours_required >= 0),
+    PRIMARY KEY (location_id, valid_from)
+);
+
+-- Grades a student can be at, in the order they are shown. Teachers can add
+-- their own (Suzuki books, "For leisure" and so on).
+CREATE TABLE IF NOT EXISTS grades (
+    name       TEXT    PRIMARY KEY,
+    sort_order INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS terms (
@@ -162,12 +182,16 @@ DROP VIEW IF EXISTS lesson_charges;
 CREATE VIEW lesson_charges AS
 WITH base AS (
     SELECT l.*, s.location_id, t.year, t.term,
-           loc.free_absences_per_term, loc.notice_hours_required,
-           (l.status = 'absent' AND (l.notice_given = 1 OR loc.notice_hours_required = 0)) AS excused
+           r.free_absences_per_term, r.notice_hours_required,
+           (l.status = 'absent' AND (l.notice_given = 1 OR r.notice_hours_required = 0)) AS excused
     FROM lessons l
-    JOIN students  s   ON s.student_id = l.student_id
-    JOIN locations loc ON loc.location_id = s.location_id
-    JOIN terms     t   ON l.lesson_date BETWEEN t.start_date AND t.end_date
+    JOIN students  s ON s.student_id = l.student_id
+    JOIN terms     t ON l.lesson_date BETWEEN t.start_date AND t.end_date
+    -- the location's rule in force on the lesson date (the latest one that had started)
+    JOIN location_rules r
+      ON r.location_id = s.location_id
+     AND r.valid_from = (SELECT MAX(r2.valid_from) FROM location_rules r2
+                         WHERE r2.location_id = s.location_id AND r2.valid_from <= l.lesson_date)
 ),
 numbered AS (
     SELECT base.*,

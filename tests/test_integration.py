@@ -172,6 +172,9 @@ class DataLayerFlowTests(unittest.TestCase):
         db.create_schema(old)
         reference_data.load_into(old)
         self.assertEqual(db.allowed_payment_types(old, "PLC"), ["Bank transfer"])
+        rule = db.location_rules_on(old, "PLC", "2026-01-01")                  # dated rules added
+        self.assertEqual((rule["free_absences_per_term"], rule["notice_hours_required"]), (2, 2))
+        self.assertIn("For leisure", db.grade_names(old))                       # grade list added
         old.close()
 
 

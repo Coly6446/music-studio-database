@@ -2,7 +2,7 @@
 
 ![Tests](https://github.com/Coly6446/music-studio-database/actions/workflows/tests.yml/badge.svg)
 
-A desktop app and SQLite database for running a private cello teaching studio across three locations: weekly timetable, daily attendance, missed-lesson rules, invoices and payments. Built with Python (Tkinter) and SQL, with 84 automated tests.
+A desktop app and SQLite database for running a private cello teaching studio across several locations: weekly timetable, daily attendance, missed-lesson rules, invoices and payments. Built with Python (Tkinter) and SQL, with 97 automated tests.
 
 Each teaching day, the teacher opens the app, sees that day's students from the weekly timetable, and records whether each attended or was absent, whether 2+ hours' notice was given, any reason for the absence, and whether payment is outstanding. The database works out which lessons are charged, tracks invoices and payments, and flags families who are more than two weeks late paying.
 
@@ -43,7 +43,7 @@ The student list shows age (worked out from date of birth), grade, location, les
 | `generate_fake_data.py` | Simulates two years of using the app, through `studio_db.py` |
 | `export_data.py` | Exports CSVs: a flat lesson file, invoices, payments, and a Power BI star schema |
 | `reports.sql` | Ten example reports |
-| `app.py` | The desktop app (Tkinter): Today, Students, Timetable and Payments screens |
+| `app.py` | The desktop app (Tkinter): Today, Students, Timetable, Payments and Settings screens |
 | `reference_data.py` | Fixed settings: locations, terms, days off, drop-down choices |
 | `tests/` | Automated tests: unit, integration and data quality |
 | `docs/screenshots/` | Screenshots used in this README |
@@ -78,6 +78,11 @@ python3 -m unittest discover tests # run all the tests (about 5 seconds)
   - Each invoice shows "Due in 5 days", "Overdue 3 days" or a red "⚠ 18 days late", along with the payments made against it.
   - **Record payment:** amount, date, and method (cash only for home students). The app refuses overpayments, payments dated before the invoice or in the future, and cash at PLC or West Ryde. A database trigger also blocks cash payments there.
   - **Delete selected payment** fixes a mistake.
+- **Settings tab:**
+  - **Locations:** add, edit or delete teaching locations, each with a short code, hourly rate, whether cash is accepted, free missed lessons per term, and notice needed. A new rate can optionally apply to current students; lessons already recorded keep their price.
+  - **Dated rules:** a change to a location's missed-lesson rule applies from a date you choose. Lessons before that date are still charged under the rule they had, and each location shows its rule history.
+  - **Grades:** add (in any position), rename, reorder or delete grades, such as Suzuki books or "For leisure". Renaming a grade updates every student at it.
+  - Safety checks: you can't delete a location or grade that's in use, or stop accepting cash while students still pay cash.
 - **Students tab:** search, add, edit, set lesson time, end enrolment.
 - **Timetable tab:** the weekly timetable as at any date, filtered by location. Add or change lesson times. Clashes are blocked, and the day's existing bookings are shown so free gaps are easy to spot.
 - **Backups:** each day the app is opened, it copies `studio.db` into `backups/`.
@@ -85,7 +90,7 @@ python3 -m unittest discover tests # run all the tests (about 5 seconds)
 
 ## Tests
 
-84 automated tests, all run with Python's built-in `unittest`:
+97 automated tests, all run with Python's built-in `unittest`:
 
 | File | Type | What it checks |
 |---|---|---|
@@ -105,7 +110,9 @@ STUDIO_CHECK_DB=path/to/studio.db python3 -m unittest tests.test_data_quality
 
 | Table | One row per | Key columns |
 |---|---|---|
-| `locations` | teaching location | hourly rate, free missed lessons per term, notice hours required |
+| `locations` | teaching location | hourly rate, cash allowed, current missed-lesson rule |
+| `location_rules` | version of a location's missed-lesson rule | valid from, free missed lessons per term, notice hours required |
+| `grades` | grade a student can be at | name, display order |
 | `terms` | school term | start and end dates |
 | `days_off` | day with no lessons | public holiday or teacher sick |
 | `students` | student | date of birth (age is calculated), cello grade, rate, payment type, payment schedule, start/end date |
@@ -117,6 +124,8 @@ STUDIO_CHECK_DB=path/to/studio.db python3 -m unittest tests.test_data_quality
 **Views:** `lesson_charges` (is each lesson charged, and why), `invoice_status` (paid and balance per invoice), `student_balances` (what each student owes).
 
 ## Rules
+
+Locations and their rules are set up in the Settings tab. The fake data uses these:
 
 - **Pymble Ladies' College and West Ryde:** a missed lesson is free only if the student gave at least 2 hours' notice, and only for the first 2 such absences in a term. Any other missed lesson is charged.
 - **Home studio:** missed lessons are not charged.
@@ -153,15 +162,11 @@ The app is designed to hold personal information about students (many of them ch
 
 From testing the app:
 
-- **Customisable locations:** locations are currently fixed as PLC, West Ryde and the home studio. The teacher should be able to add and edit their own, each with its rate, free missed lessons, notice period and allowed payment methods.
 - **Customisable payment schedules:** schedules are currently fixed as termly, monthly or per lesson. The teacher should be able to add others, such as weekly.
-- **Notice period settings:** let the teacher set the notice required (currently fixed at 2 hours) for each location.
-- **Customisable grades:** add higher grades and a "For leisure" option, and let the teacher edit the grade list, for example for Suzuki or another method.
 - **Timetable display:** the timetable works, but its layout could be clearer, for example a week grid with a column per day.
 
 Next features:
 
-- Import students: bring in an existing list or timetable from Excel/CSV or a screenshot, with a review screen to check and correct entries before saving 
 - Creating invoices from the app (term and monthly), with printable PDFs
 - Settings screen for school terms, public holidays and rates
 - Backup and restore
@@ -172,4 +177,5 @@ Next features:
 - Export for Power BI button
 - Packaging as a Windows program (.exe), with error logging
 - Login and security (see Security and privacy above)
+- Import students: bring in an existing list or timetable from Excel/CSV or a screenshot, with a review screen to check and correct entries before saving (optional extra later: photos of handwritten timetables)
 - Docker: a container so the tests and data scripts run the same way on any computer
